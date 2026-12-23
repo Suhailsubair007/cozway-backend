@@ -172,7 +172,7 @@ const deleteItem = async (req, res) => {
         const updatedCart = await Cart.findOneAndUpdate(
             { userId: id },
             { $pull: { products: { _id: pr_id } } },
-            { new: true }
+            { returnDocument: 'after' }
         );
 
 

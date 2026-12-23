@@ -43,7 +43,7 @@ const updateCategory = async (req, res) => {
         const updatedCategory = await Category.findByIdAndUpdate(
             id,
             { name, description },
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
         );
 
         if (!updatedCategory) {
@@ -108,7 +108,7 @@ const updateCategoryStatus = async (req, res) => {
         const updatedCategory = await Category.findByIdAndUpdate(
             id,
             { is_active },
-            { new: true }
+            { returnDocument: 'after' }
         );
 
         if (!updatedCategory) {

@@ -33,12 +33,11 @@ async function sendVerificationEmail(email, otp) {
   }
 }
 
-otpSchema.pre("save", async function (next) {
+otpSchema.pre("save", async function () {
   // console.log("New document saved to the database");
 
   if (this.isNew) {
     await sendVerificationEmail(this.email, this.otp);
   }
-  next();
 });
 module.exports = mongoose.model("OTP", otpSchema);

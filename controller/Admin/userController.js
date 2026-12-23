@@ -25,7 +25,7 @@ const updateCoustomerStatus = async (req, res) => {
         const { id } = req.params;
         const { is_blocked } = req.body;
 
-        const updateStats = await User.findByIdAndUpdate(id, { is_blocked }, { new: true })
+        const updateStats = await User.findByIdAndUpdate(id, { is_blocked }, { returnDocument: 'after' })
         if (!updateStats) {
             return res.status(404).json({ message: 'Product not found..' });
         }

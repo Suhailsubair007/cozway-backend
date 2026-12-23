@@ -62,9 +62,8 @@ const cartSchema = new mongoose.Schema({
 
 // Calculate totalCartPrice on save
 
-cartSchema.pre('save', function (next) {
+cartSchema.pre('save', function () {
     this.totalCartPrice = this.products.reduce((acc, product) => acc + product.totalProductPrice, 0);
-    next();
 });
 
 const Cart = mongoose.model('Cart', cartSchema);

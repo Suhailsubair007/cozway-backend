@@ -45,11 +45,10 @@ const userSchema = new mongoose.Schema({
     },
 }, { timestamps: true });
 
-userSchema.pre('save', function (next) {
+userSchema.pre('save', function () {
     if (this.isNew && !this.referralCode) {
         this.referralCode = generateReferralCode();
     }
-    next();
 });
 
 module.exports = mongoose.model("User", userSchema);

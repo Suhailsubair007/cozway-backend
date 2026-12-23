@@ -125,12 +125,11 @@ const orderSchema = new mongoose.Schema({
 
 //To genarate a random unique order id for each ordersss.....
 
-orderSchema.pre('save', function (next) {
+orderSchema.pre('save', function () {
     if (!this.order_id) {
         const uniqueId = `COZ${Date.now()}${Math.floor(Math.random() * 1000)}`;
         this.order_id = uniqueId;
     }
-    next();
 });
 
 
