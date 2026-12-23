@@ -1,13 +1,35 @@
 const Category = require('../../model/Category');
-const Product = require('../../model/Product')
-const Offer = require('../../model/Offer')
+const Product = require('../../model/Product');
+const Offer = require('../../model/Offer');
 
 //POST---To add a product and save to the database.....
 const addProduct = async (req, res) => {
     try {
-        const { name, description, price, offerPrice, category, fit, sleeve, sizes, images } = req.body;
-        if (!name || !description || !price || !offerPrice || !category || !fit || !sleeve || !sizes || !images) {
-            return res.status(400).json({ message: 'All fields are required.' });
+        const {
+            name,
+            description,
+            price,
+            offerPrice,
+            category,
+            fit,
+            sleeve,
+            sizes,
+            images,
+        } = req.body;
+        if (
+            !name ||
+            !description ||
+            !price ||
+            !offerPrice ||
+            !category ||
+            !fit ||
+            !sleeve ||
+            !sizes ||
+            !images
+        ) {
+            return res
+                .status(400)
+                .json({ message: 'All fields are required.' });
         }
         const totalStock = sizes.reduce((total, size) => total + size.stock, 0);
 
@@ -15,7 +37,6 @@ const addProduct = async (req, res) => {
         if (!existingCategory) {
             return res.status(400).json({ message: 'Category not found.' });
         }
-
 
         const offers = await Offer.find({
             target_type: 'category',
@@ -25,7 +46,7 @@ const addProduct = async (req, res) => {
         let highestOffer = null;
         if (offers.length > 0) {
             highestOffer = offers.reduce((prev, current) => {
-                return (prev.offer_value > current.offer_value) ? prev : current;
+                return prev.offer_value > current.offer_value ? prev : current;
             });
         }
 
@@ -40,7 +61,7 @@ const addProduct = async (req, res) => {
             sizes,
             totalStock,
             images,
-            offer: highestOffer ? highestOffer._id : null, 
+            offer: highestOffer ? highestOffer._id : null,
         });
 
         const savedProduct = await newProduct.save();
@@ -48,10 +69,11 @@ const addProduct = async (req, res) => {
             message: 'Product added successfully!',
             product: savedProduct,
         });
-
     } catch (error) {
         console.error(error);
-        res.status(500).json({ message: 'Server error. Please try again later.' });
+        res.status(500).json({
+            message: 'Server error. Please try again later.',
+        });
     }
 };
 
@@ -71,7 +93,7 @@ const getProduct = async (req, res) => {
             .limit(limit)
             .sort({ createdAt: -1 });
 
-        const formattedProducts = products.map(product => ({
+        const formattedProducts = products.map((product) => ({
             ...product.toObject(),
             category: product.category ? product.category.name : null,
         }));
@@ -97,7 +119,7 @@ const updateProductStatus = async (req, res) => {
         const updateStatus = await Product.findByIdAndUpdate(
             id,
             { is_active },
-            { returnDocument: 'after' }
+            { returnDocument: 'after' },
         );
 
         if (!updateStatus) {
@@ -111,12 +133,21 @@ const updateProductStatus = async (req, res) => {
     }
 };
 
-
 //PUT -- Update the product....
 const updateProduct = async (req, res) => {
     try {
         const { id } = req.params;
-        const { name, description, offerPrice, price, category, fit, sleeve, sizes, images } = req.body;
+        const {
+            name,
+            description,
+            offerPrice,
+            price,
+            category,
+            fit,
+            sleeve,
+            sizes,
+            images,
+        } = req.body;
 
         if (!id) {
             return res.status(400).json({ message: 'Product ID is required.' });
@@ -136,9 +167,11 @@ const updateProduct = async (req, res) => {
 
         // Update fields only if they are provided in the request...
         existingProduct.name = name || existingProduct.name;
-        existingProduct.description = description || existingProduct.description;
+        existingProduct.description =
+            description || existingProduct.description;
         existingProduct.price = price || existingProduct.price;
-        existingProduct.offerPrice = offerPrice !== undefined ? offerPrice : existingProduct.offerPrice;
+        existingProduct.offerPrice =
+            offerPrice !== undefined ? offerPrice : existingProduct.offerPrice;
         existingProduct.category = category || existingProduct.category;
         existingProduct.fit = fit || existingProduct.fit;
         existingProduct.sleeve = sleeve || existingProduct.sleeve;
@@ -146,7 +179,10 @@ const updateProduct = async (req, res) => {
 
         if (sizes) {
             existingProduct.sizes = sizes;
-            existingProduct.totalStock = sizes.reduce((total, size) => total + size.stock, 0);
+            existingProduct.totalStock = sizes.reduce(
+                (total, size) => total + size.stock,
+                0,
+            );
         }
 
         const updatedProduct = await existingProduct.save();
@@ -155,13 +191,13 @@ const updateProduct = async (req, res) => {
             message: 'Product updated successfully!',
             product: updatedProduct,
         });
-
     } catch (error) {
         console.error(error);
-        res.status(500).json({ message: 'Server error. Please try again later.' });
+        res.status(500).json({
+            message: 'Server error. Please try again later.',
+        });
     }
 };
-
 
 //GET---To get the purticular products details....
 const fetchProductById = async (req, res) => {
@@ -176,7 +212,9 @@ const fetchProductById = async (req, res) => {
         res.status(200).json(product);
     } catch (error) {
         console.error('Error fetching category:', error);
-        res.status(500).json({ message: 'Server error. Please try again later.' });
+        res.status(500).json({
+            message: 'Server error. Please try again later.',
+        });
     }
 };
 
@@ -186,19 +224,18 @@ const get_product_offer = async (req, res) => {
         const { searchTerm } = req.query;
         const products = await Product.find(
             {
-                name: { $regex: new RegExp(searchTerm, "i") },
-                is_active: true
+                name: { $regex: new RegExp(searchTerm, 'i') },
+                is_active: true,
             },
-            { name: true }
+            { name: true },
         );
 
         res.status(200).json({ success: true, products });
-
     } catch (error) {
         console.error(error);
         res.status(500).json({ success: false });
     }
-}
+};
 
 module.exports = {
     addProduct,
@@ -206,5 +243,5 @@ module.exports = {
     updateProductStatus,
     updateProduct,
     fetchProductById,
-    get_product_offer
+    get_product_offer,
 };

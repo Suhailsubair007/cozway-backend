@@ -1,5 +1,4 @@
-const Banner = require('../../model/Banner')
-
+const Banner = require('../../model/Banner');
 
 //GET - Get all banners in the admin side...
 const getAllBanners = async (req, res) => {
@@ -17,7 +16,6 @@ const getAllBanners = async (req, res) => {
     }
 };
 
-
 module.exports = {
-    getAllBanners
-}
+    getAllBanners,
+};

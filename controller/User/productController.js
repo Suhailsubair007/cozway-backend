@@ -1,11 +1,11 @@
-const Product = require('../../model/Product')
-
+const Product = require('../../model/Product');
 
 ///controller for fetch the lstest products...
 const fetchLatestProduct = async (req, res) => {
     try {
-
-        const products = await Product.find({ is_active: true }).sort({ createdAt: -1 });
+        const products = await Product.find({ is_active: true }).sort({
+            createdAt: -1,
+        });
 
         res.status(200).json(products);
     } catch (error) {
@@ -16,50 +16,66 @@ const fetchLatestProduct = async (req, res) => {
 
 const fetchCasualProducts = async (req, res) => {
     try {
-        const products = await Product.find({ is_active: true })
-            .populate('category', 'name');
+        const products = await Product.find({ is_active: true }).populate(
+            'category',
+            'name',
+        );
 
         const casualProducts = products
-            .filter(product => product.category && product.category.name === 'Casual')
-            .map(product => ({
+            .filter(
+                (product) =>
+                    product.category && product.category.name === 'Casual',
+            )
+            .map((product) => ({
                 name: product.name,
                 image: product.images[0],
-                id: product._id
+                id: product._id,
             }));
 
         res.status(200).json(casualProducts);
     } catch (error) {
         console.error('Error fetching casual products:', error);
-        res.status(500).json({ message: 'Server error. Please try again later.' });
+        res.status(500).json({
+            message: 'Server error. Please try again later.',
+        });
     }
 };
 
 // Fetch active formal category shirts
 const fetchFormalShirts = async (req, res) => {
     try {
-        const products = await Product.find({ is_active: true })
-            .populate('category', 'name');
+        const products = await Product.find({ is_active: true }).populate(
+            'category',
+            'name',
+        );
 
         const casualProducts = products
-            .filter(product => product.category && product.category.name === 'Formal')
-            .map(product => ({
+            .filter(
+                (product) =>
+                    product.category && product.category.name === 'Formal',
+            )
+            .map((product) => ({
                 name: product.name,
                 image: product.images[0],
-                id: product._id
+                id: product._id,
             }));
 
         res.status(200).json(casualProducts);
     } catch (error) {
         console.error('Error fetching casual products:', error);
-        res.status(500).json({ message: 'Server error. Please try again later.' });
+        res.status(500).json({
+            message: 'Server error. Please try again later.',
+        });
     }
 };
-
 
 // Fetch the active products....
 const fetchActiveProduct = async (req, res) => {
     try {
-        const products = await Product.find({ is_active: true }).populate('category', 'name');;
+        const products = await Product.find({ is_active: true }).populate(
+            'category',
+            'name',
+        );
         res.status(200).json(products);
     } catch (error) {
         console.error(error);
@@ -67,12 +83,13 @@ const fetchActiveProduct = async (req, res) => {
     }
 };
 
-
 //Fetch the products by purticular id...
 const fetchProductById = async (req, res) => {
     const { id } = req.params;
     try {
-        const product = await Product.findById(id).populate('category').populate('offer');
+        const product = await Product.findById(id)
+            .populate('category')
+            .populate('offer');
 
         if (!product) {
             return res.status(404).json({ message: 'Product not found' });
@@ -81,38 +98,54 @@ const fetchProductById = async (req, res) => {
         res.status(200).json(product);
     } catch (error) {
         console.error('Error fetching category:', error);
-        res.status(500).json({ message: 'Server error. Please try again later.' });
+        res.status(500).json({
+            message: 'Server error. Please try again later.',
+        });
     }
 };
-
 
 //Reatated products recomentation....
 const fetchRelatedProducts = async (req, res) => {
     const { id } = req.params;
     try {
-        const products = await Product.find({ category: id, is_active: true }).populate('category', 'name');
+        const products = await Product.find({
+            category: id,
+            is_active: true,
+        }).populate('category', 'name');
         if (products.length === 0) {
-            return res.status(404).json({ message: 'No products found for this category' });
+            return res
+                .status(404)
+                .json({ message: 'No products found for this category' });
         }
 
         res.status(200).json(products);
     } catch (error) {
         console.error('Error fetching products by category:', error);
-        res.status(500).json({ message: 'Server error. Please try again later.' });
+        res.status(500).json({
+            message: 'Server error. Please try again later.',
+        });
     }
 };
 
 //The main products searching and filtering controller...
 const advancedSearch = async (req, res) => {
     try {
-        const { searchTerm, categories, fits, sleeves, page = 1, limit = 10, sortBy = 'createdAt' } = req.query;
+        const {
+            searchTerm,
+            categories,
+            fits,
+            sleeves,
+            page = 1,
+            limit = 10,
+            sortBy = 'createdAt',
+        } = req.query;
 
         let query = { is_active: true };
 
         if (searchTerm) {
             query.$or = [
                 { name: { $regex: searchTerm, $options: 'i' } },
-                { description: { $regex: searchTerm, $options: 'i' } }
+                { description: { $regex: searchTerm, $options: 'i' } },
             ];
         }
 
@@ -152,27 +185,28 @@ const advancedSearch = async (req, res) => {
         const [totalProducts, products] = await Promise.all([
             Product.countDocuments(query),
             Product.find(query)
-                .populate('category', 'name').populate('offer')
+                .populate('category', 'name')
+                .populate('offer')
                 .sort(sortOption)
                 .skip((page - 1) * limit)
                 .limit(Number(limit)),
-        ])
+        ]);
 
         const totalPages = Math.ceil(totalProducts / limit);
-
 
         res.status(200).json({
             products,
             currentPage: Number(page),
             totalPages,
-            totalProducts
+            totalProducts,
         });
     } catch (error) {
         console.error('Error in advanced search:', error);
-        res.status(500).json({ message: 'Server error. Please try again later.' });
+        res.status(500).json({
+            message: 'Server error. Please try again later.',
+        });
     }
 };
-
 
 module.exports = {
     fetchLatestProduct,
@@ -181,5 +215,5 @@ module.exports = {
     fetchRelatedProducts,
     advancedSearch,
     fetchCasualProducts,
-    fetchFormalShirts
+    fetchFormalShirts,
 };

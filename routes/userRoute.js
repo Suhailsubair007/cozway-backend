@@ -1,30 +1,28 @@
-const express = require("express");
+const express = require('express');
 const router = express.Router();
 const verifyOTP = require('../middleware/verifyOtp');
-const userController = require('../controller/User/userController')
-const address = require('../controller/User/addressController')
-const categoryController = require('../controller/User/categoryController')
-const productController = require('../controller/User/productController')
-const profileController = require('../controller/User/profileController')
-const cartController = require('../controller/User/cartController')
-const orderController = require('../controller/User/orderController')
-const wishlistController = require('../controller/User/wishlistController')
-const walletController = require('../controller/User/walletController')
-const couponController = require('../controller/User/couponController')
-const bannerController = require('../controller/User/bannerController')
-const offerController = require('../controller/User/offerController')
+const userController = require('../controller/User/userController');
+const address = require('../controller/User/addressController');
+const categoryController = require('../controller/User/categoryController');
+const productController = require('../controller/User/productController');
+const profileController = require('../controller/User/profileController');
+const cartController = require('../controller/User/cartController');
+const orderController = require('../controller/User/orderController');
+const wishlistController = require('../controller/User/wishlistController');
+const walletController = require('../controller/User/walletController');
+const couponController = require('../controller/User/couponController');
+const bannerController = require('../controller/User/bannerController');
+const offerController = require('../controller/User/offerController');
 
 //Middleware for the Authorisation...
-const verifyUser = require('../middleware/userAuth')
-const checkUserBlocked = require('../middleware/CheckUserBlocked')
-
+const verifyUser = require('../middleware/userAuth');
+const checkUserBlocked = require('../middleware/CheckUserBlocked');
 
 //LOGIN AND SIGNUP ROUTES
-router.post('/login', userController.login)
+router.post('/login', userController.login);
 router.post('/signup', verifyOTP, userController.registerUser);
 router.post('/logout', userController.UserLogout);
 router.post('/send-otp', userController.sendOTP);
-
 
 //REFERAL OFFER ROUTES...
 router.get('/refferalCode', verifyUser, offerController.getReferralCode);
@@ -32,16 +30,29 @@ router.post('/refferal', verifyUser, offerController.applyReferralCode);
 router.get('/seen/:userId', offerController.getHasSeen);
 router.post('/skip', verifyUser, offerController.skipRefferalOffer);
 
-
-
 //PROFILE BASRED ROUTES
-router.patch('/profile/:id', verifyUser, checkUserBlocked, profileController.updateProfile);
+router.patch(
+    '/profile/:id',
+    verifyUser,
+    checkUserBlocked,
+    profileController.updateProfile,
+);
 router.get('/user/:id', verifyUser, profileController.getUserData);
-router.post('/update_password', verifyUser, checkUserBlocked, profileController.changePassword)
-router.post('/invoice', verifyUser, checkUserBlocked, profileController.OrderInvoice);
+router.post(
+    '/update_password',
+    verifyUser,
+    checkUserBlocked,
+    profileController.changePassword,
+);
+router.post(
+    '/invoice',
+    verifyUser,
+    checkUserBlocked,
+    profileController.OrderInvoice,
+);
 
 //FORGOT PASSWORD RELATED ROUTES
-router.post('/reset', userController.sendOTPForPasswordReset)
+router.post('/reset', userController.sendOTPForPasswordReset);
 router.post('/reset-password', userController.resetPassword);
 router.post('/verify', verifyOTP, userController.verifyResetOTP);
 
@@ -58,53 +69,115 @@ router.get('/active', verifyUser, productController.fetchActiveProduct);
 router.get('/product/:id', verifyUser, productController.fetchProductById);
 router.get('/related/:id', verifyUser, productController.fetchRelatedProducts);
 
-//CATEGORY ROUTES FOR FETC THE CATEGORY DYNAMICALLY... 
-router.get('/get_active_categories', verifyUser, categoryController.getActiveCategories);
+//CATEGORY ROUTES FOR FETC THE CATEGORY DYNAMICALLY...
+router.get(
+    '/get_active_categories',
+    verifyUser,
+    categoryController.getActiveCategories,
+);
 
 //ADDRESS ADD,DELETE,UPDATE,GET ROUTES...
 router.post('/addresses', verifyUser, checkUserBlocked, address.userAddAddress);
 router.get('/addresses/:userId', verifyUser, address.getUserAddresses);
-router.delete('/address/:addressId', verifyUser, checkUserBlocked, address.deleteUserAddress);
+router.delete(
+    '/address/:addressId',
+    verifyUser,
+    checkUserBlocked,
+    address.deleteUserAddress,
+);
 router.get('/address/:id', verifyUser, address.getAddressById);
-router.patch('/addresses/:id', verifyUser, checkUserBlocked, address.updateUserAddress);
+router.patch(
+    '/addresses/:id',
+    verifyUser,
+    checkUserBlocked,
+    address.updateUserAddress,
+);
 
 //CART RELATED ROUTES
 router.post('/add-to-cart', verifyUser, cartController.addToCart);
 router.get('/get-cart-details', verifyUser, cartController.getCartDetails);
 router.get('/cart/:userId', verifyUser, cartController.getAllCartItems);
-router.get('/cartLength/:id', verifyUser, cartController.getUserCartProductCount);
+router.get(
+    '/cartLength/:id',
+    verifyUser,
+    cartController.getUserCartProductCount,
+);
 router.delete('/delete/:id/:pr_id', verifyUser, cartController.deleteItem);
-router.patch('/quantity/add/:userId/:itemId', verifyUser, checkUserBlocked, cartController.incrementCartItemQuantity);
-router.patch('/quantity/min/:userId/:itemId', verifyUser, checkUserBlocked, cartController.decrementCartItemQuantity);
+router.patch(
+    '/quantity/add/:userId/:itemId',
+    verifyUser,
+    checkUserBlocked,
+    cartController.incrementCartItemQuantity,
+);
+router.patch(
+    '/quantity/min/:userId/:itemId',
+    verifyUser,
+    checkUserBlocked,
+    cartController.decrementCartItemQuantity,
+);
 
 //ORDER RELATED ROUTES
 router.get('/items/:userId', verifyUser, orderController.getCheckoutCartItems);
-router.post('/order', verifyUser, checkUserBlocked, orderController.createOrder);
+router.post(
+    '/order',
+    verifyUser,
+    checkUserBlocked,
+    orderController.createOrder,
+);
 router.get('/orders/:userId', verifyUser, orderController.getUserOrders);
 router.get('/order/:orderId', verifyUser, orderController.getOrderById);
-router.patch('/order/:orderId/cancel/:productId', verifyUser, orderController.cancelOrder);
-router.post('/order/:orderId/return/:productId', verifyUser, orderController.returnRequest)
-router.post('/order/retry', orderController.failedPaymet)
-router.post('/check-stock', verifyUser, checkUserBlocked, orderController.checkStockAvailability);
+router.patch(
+    '/order/:orderId/cancel/:productId',
+    verifyUser,
+    orderController.cancelOrder,
+);
+router.post(
+    '/order/:orderId/return/:productId',
+    verifyUser,
+    orderController.returnRequest,
+);
+router.post('/order/retry', orderController.failedPaymet);
+router.post(
+    '/check-stock',
+    verifyUser,
+    checkUserBlocked,
+    orderController.checkStockAvailability,
+);
 
 //WISHLIST RELATED ROUTES
-router.post('/wishlist/add', verifyUser, checkUserBlocked, wishlistController.AddItemToWishlist);
-router.post('/wishlist/remove', verifyUser, wishlistController.removeItemFromWishlist);
-router.get('/wishlist/:userId', verifyUser, wishlistController.getAllWishlistItems);
+router.post(
+    '/wishlist/add',
+    verifyUser,
+    checkUserBlocked,
+    wishlistController.AddItemToWishlist,
+);
+router.post(
+    '/wishlist/remove',
+    verifyUser,
+    wishlistController.removeItemFromWishlist,
+);
+router.get(
+    '/wishlist/:userId',
+    verifyUser,
+    wishlistController.getAllWishlistItems,
+);
 router.get('/inwishlist', verifyUser, wishlistController.isInWishlist);
 router.post('/movetocart', verifyUser, wishlistController.moveToCart);
-router.get('/wishlist/length/:id', verifyUser, wishlistController.getWishlishProductCount)
+router.get(
+    '/wishlist/length/:id',
+    verifyUser,
+    wishlistController.getWishlishProductCount,
+);
 
 //WALLET RELATED ROUTES
-router.post('/wallet', verifyUser, walletController.addAmountToWallet)
-router.get('/wallet', verifyUser, walletController.getUserWallet)
+router.post('/wallet', verifyUser, walletController.addAmountToWallet);
+router.get('/wallet', verifyUser, walletController.getUserWallet);
 
 //COUPEN RELATED ROUTES
 router.post('/coupon/apply', verifyUser, couponController.applyCoupon);
 router.get('/coupons', verifyUser, couponController.getCoupens);
 
 //ROUTES FOR GETTING ALL BANNERS
-router.get('/banners', bannerController.getAllBanners)
-
+router.get('/banners', bannerController.getAllBanners);
 
 module.exports = router;

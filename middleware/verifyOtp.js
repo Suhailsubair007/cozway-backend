@@ -2,7 +2,6 @@ const OTP = require('../model/otpModel');
 
 //OTP verification middleware.....
 const verifyOTP = async (req, res, next) => {
-    
     const { email, otp } = req.body;
     try {
         const otpRecord = await OTP.findOne({ email, otp });
@@ -13,9 +12,10 @@ const verifyOTP = async (req, res, next) => {
         next();
     } catch (error) {
         console.error(error.message);
-        res.status(500).json({ message: 'Server error during OTP verification' });
+        res.status(500).json({
+            message: 'Server error during OTP verification',
+        });
     }
 };
 
 module.exports = verifyOTP;
-  

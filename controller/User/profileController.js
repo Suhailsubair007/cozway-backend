@@ -1,9 +1,7 @@
-const User = require('../../model/User')
-const bcrypt = require("bcrypt");
-const Order = require('../../model/order')
-const PdfPrinter = require("pdfmake");
-
-
+const User = require('../../model/User');
+const bcrypt = require('bcrypt');
+const Order = require('../../model/order');
+const PdfPrinter = require('pdfmake');
 
 const securePassword = async (password) => {
     try {
@@ -13,7 +11,6 @@ const securePassword = async (password) => {
     }
 };
 
-
 // controller for update frofile details in the profile page...
 const updateProfile = async (req, res) => {
     const userId = req.params.id;
@@ -21,22 +18,21 @@ const updateProfile = async (req, res) => {
 
     const name = fullname;
 
-
-
     const updateFields = {};
 
     if (name) updateFields.name = name;
     if (phone) updateFields.phone = phone;
 
     try {
-        const updatedUser = await User.findByIdAndUpdate(
-            userId,
-            updateFields,
-            { returnDocument: 'after', runValidators: true }
-        );
+        const updatedUser = await User.findByIdAndUpdate(userId, updateFields, {
+            returnDocument: 'after',
+            runValidators: true,
+        });
 
         if (!updatedUser) {
-            return res.status(404).json({ success: false, message: 'User not found' });
+            return res
+                .status(404)
+                .json({ success: false, message: 'User not found' });
         }
 
         res.status(200).json({
@@ -53,18 +49,17 @@ const updateProfile = async (req, res) => {
     }
 };
 
-
-
 // To get data to display in the profile page...
 const getUserData = async (req, res) => {
     const userId = req.params.id;
 
     try {
-
         const user = await User.findById(userId).select('-password');
 
         if (!user) {
-            return res.status(404).json({ success: false, message: 'User not found' });
+            return res
+                .status(404)
+                .json({ success: false, message: 'User not found' });
         }
 
         res.status(200).json({
@@ -81,50 +76,47 @@ const getUserData = async (req, res) => {
     }
 };
 
-
 const changePassword = async (req, res) => {
     const { email, currentPassword, newPassword } = req.body;
 
     try {
-
         const user = await User.findOne({ email });
 
         if (!user) {
             return res.status(404).json({
                 success: false,
-                message: 'User  not found'
+                message: 'User  not found',
             });
         }
 
-        const isPasswordMatch = await bcrypt.compare(currentPassword, user.password);
+        const isPasswordMatch = await bcrypt.compare(
+            currentPassword,
+            user.password,
+        );
         if (!isPasswordMatch) {
             return res.status(401).json({
                 success: false,
-                message: 'Current password is incorrect'
+                message: 'Current password is incorrect',
             });
         }
 
         const hashedNewPassword = await securePassword(newPassword);
         user.password = hashedNewPassword;
 
-
         await user.save();
 
         return res.status(200).json({
             success: true,
-            message: 'Password updated successfully'
+            message: 'Password updated successfully',
         });
     } catch (error) {
         console.error(error);
         return res.status(500).json({
             success: false,
-            message: 'Server error'
+            message: 'Server error',
         });
     }
 };
-
-
-
 
 const fonts = {
     // Using more professional fonts with complete family
@@ -132,15 +124,15 @@ const fonts = {
         normal: 'Helvetica',
         bold: 'Helvetica-Bold',
         italics: 'Helvetica-Oblique',
-        bolditalics: 'Helvetica-BoldOblique'
+        bolditalics: 'Helvetica-BoldOblique',
     },
     // Adding Times for certain elements
     Times: {
         normal: 'Times-Roman',
         bold: 'Times-Bold',
         italics: 'Times-Italic',
-        bolditalics: 'Times-BoldItalic'
-    }
+        bolditalics: 'Times-BoldItalic',
+    },
 };
 
 const OrderInvoice = async (req, res) => {
@@ -148,11 +140,11 @@ const OrderInvoice = async (req, res) => {
         const { userId, orderId } = req.body;
 
         const order = await Order.findOne({ _id: orderId, userId: userId })
-            .populate("userId", "name email")
-            .populate("order_items.product", "name");
+            .populate('userId', 'name email')
+            .populate('order_items.product', 'name');
 
         if (!order) {
-            return res.status(404).json({ message: "Order not found" });
+            return res.status(404).json({ message: 'Order not found' });
         }
 
         const printer = new PdfPrinter(fonts);
@@ -167,30 +159,43 @@ const OrderInvoice = async (req, res) => {
                             width: '*',
                             stack: [
                                 { text: 'COZWAY.COM', style: 'logo' },
-                                { text: 'Premium Fashion Marketplace', style: 'logoSubtext' }
-                            ]
+                                {
+                                    text: 'Premium Fashion Marketplace',
+                                    style: 'logoSubtext',
+                                },
+                            ],
                         },
                         {
                             width: 'auto',
                             stack: [
-                                { text: 'INVOICE', style: 'invoiceTitle', alignment: 'right' },
-                                { text: order.order_id, style: 'invoiceSubtitle', alignment: 'right' }
-                            ]
-                        }
-                    ]
+                                {
+                                    text: 'INVOICE',
+                                    style: 'invoiceTitle',
+                                    alignment: 'right',
+                                },
+                                {
+                                    text: order.order_id,
+                                    style: 'invoiceSubtitle',
+                                    alignment: 'right',
+                                },
+                            ],
+                        },
+                    ],
                 },
                 // Separator
                 {
                     canvas: [
                         {
                             type: 'line',
-                            x1: 0, y1: 5,
-                            x2: 515, y2: 5,
+                            x1: 0,
+                            y1: 5,
+                            x2: 515,
+                            y2: 5,
                             lineWidth: 1,
-                            lineColor: '#000000'
-                        }
+                            lineColor: '#000000',
+                        },
                     ],
-                    margin: [0, 20, 0, 20]
+                    margin: [0, 20, 0, 20],
                 },
                 // Order Details
                 {
@@ -199,22 +204,38 @@ const OrderInvoice = async (req, res) => {
                             width: '*',
                             stack: [
                                 { text: 'Order Date:', style: 'labelText' },
-                                { text: order.placed_at.toLocaleDateString(), style: 'valueText', margin: [0, 10, 0, 10] },
+                                {
+                                    text: order.placed_at.toLocaleDateString(),
+                                    style: 'valueText',
+                                    margin: [0, 10, 0, 10],
+                                },
                                 { text: 'Delivery By:', style: 'labelText' },
-                                { text: order.delivery_by.toLocaleDateString(), style: 'valueText', margin: [0, 10, 0, 10] } 
-                            ]
+                                {
+                                    text: order.delivery_by.toLocaleDateString(),
+                                    style: 'valueText',
+                                    margin: [0, 10, 0, 10],
+                                },
+                            ],
                         },
                         {
                             width: '*',
                             stack: [
                                 { text: 'Payment Method:', style: 'labelText' },
-                                { text: order.payment_method, style: 'valueText', margin: [0, 10, 0, 10] },
+                                {
+                                    text: order.payment_method,
+                                    style: 'valueText',
+                                    margin: [0, 10, 0, 10],
+                                },
                                 { text: 'Payment Status:', style: 'labelText' },
-                                { text: order.payment_status, style: 'valueText', margin: [0, 10, 0, 10] } 
-                            ]
-                        }
+                                {
+                                    text: order.payment_status,
+                                    style: 'valueText',
+                                    margin: [0, 10, 0, 10],
+                                },
+                            ],
+                        },
                     ],
-                    margin: [0, 0, 0, 20]
+                    margin: [0, 0, 0, 20],
                 },
                 // Billing and Shipping
                 {
@@ -224,8 +245,11 @@ const OrderInvoice = async (req, res) => {
                             stack: [
                                 { text: 'Bill To', style: 'sectionHeader' },
                                 { text: order.userId.name, style: 'boldText' },
-                                { text: order.userId.email, style: 'normalText' }
-                            ]
+                                {
+                                    text: order.userId.email,
+                                    style: 'normalText',
+                                },
+                            ],
                         },
                         {
                             width: '*',
@@ -233,22 +257,35 @@ const OrderInvoice = async (req, res) => {
                                 { text: 'Ship To', style: 'sectionHeader' },
                                 {
                                     stack: [
-                                        { text: order.shipping_address.address, style: 'normalText' },
-                                        { text: `${order.shipping_address.district}, ${order.shipping_address.state}`, style: 'normalText' },
-                                        { text: `Pincode: ${order.shipping_address.pincode}`, style: 'normalText' },
-                                        { text: `Phone: ${order.shipping_address.phone}`, style: 'normalText' }
-                                    ]
-                                }
-                            ]
-                        }
+                                        {
+                                            text: order.shipping_address
+                                                .address,
+                                            style: 'normalText',
+                                        },
+                                        {
+                                            text: `${order.shipping_address.district}, ${order.shipping_address.state}`,
+                                            style: 'normalText',
+                                        },
+                                        {
+                                            text: `Pincode: ${order.shipping_address.pincode}`,
+                                            style: 'normalText',
+                                        },
+                                        {
+                                            text: `Phone: ${order.shipping_address.phone}`,
+                                            style: 'normalText',
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
                     ],
-                    margin: [0, 0, 0, 20]
+                    margin: [0, 0, 0, 20],
                 },
                 // Order Items Table
                 {
                     text: 'Order Details',
                     style: 'sectionHeader',
-                    margin: [0, 0, 0, 10]
+                    margin: [0, 0, 0, 10],
                 },
                 {
                     table: {
@@ -262,24 +299,36 @@ const OrderInvoice = async (req, res) => {
                                 { text: 'Price', style: 'tableHeader' },
                                 { text: 'Total', style: 'tableHeader' },
                                 { text: 'Status', style: 'tableHeader' },
-                                { text: 'Return Status', style: 'tableHeader' }
+                                { text: 'Return Status', style: 'tableHeader' },
                             ],
                             ...order.order_items.map((item) => [
                                 { text: item.product.name, style: 'tableCell' },
                                 { text: item.selectedSize, style: 'tableCell' },
-                                { text: item.quantity.toString(), style: 'tableCell' },
-                                { text: `${Number(item.price.toString())}`, style: 'tableCell' },
-                                { text: `${item.totalProductPrice.toString()}`, style: 'tableCell' },
-                                { text: item.order_status, style: 'tableCellBold' },
+                                {
+                                    text: item.quantity.toString(),
+                                    style: 'tableCell',
+                                },
+                                {
+                                    text: `${Number(item.price.toString())}`,
+                                    style: 'tableCell',
+                                },
+                                {
+                                    text: `${item.totalProductPrice.toString()}`,
+                                    style: 'tableCell',
+                                },
+                                {
+                                    text: item.order_status,
+                                    style: 'tableCellBold',
+                                },
                                 {
                                     text: item.return_request.is_requested
                                         ? `Requested${item.return_request.is_approved ? ' - Approved' : ''}`
                                         : 'No Request',
-                                    style: 'tableCellBold'
-                                }
-                            ])
-                        ]
-                    }
+                                    style: 'tableCellBold',
+                                },
+                            ]),
+                        ],
+                    },
                 },
                 // Order Summary
                 {
@@ -292,86 +341,116 @@ const OrderInvoice = async (req, res) => {
                                 widths: ['auto', 100],
                                 body: [
                                     [
-                                        { text: 'Subtotal:', style: 'summaryLabel' },
-                                        { text: `${order.total_amount.toFixed(0)}`, style: 'summaryValue' }
+                                        {
+                                            text: 'Subtotal:',
+                                            style: 'summaryLabel',
+                                        },
+                                        {
+                                            text: `${order.total_amount.toFixed(0)}`,
+                                            style: 'summaryValue',
+                                        },
                                     ],
                                     [
-                                        { text: 'Shipping Fee:', style: 'summaryLabel' },
-                                        { text: `${order.shipping_fee.toString()}`, style: 'summaryValue' }
+                                        {
+                                            text: 'Shipping Fee:',
+                                            style: 'summaryLabel',
+                                        },
+                                        {
+                                            text: `${order.shipping_fee.toString()}`,
+                                            style: 'summaryValue',
+                                        },
                                     ],
                                     [
-                                        { text: 'Coupon Discount:', style: 'summaryLabel' },
-                                        { text: `${order.coupon_discount.toString()}`, style: 'summaryValue' }
+                                        {
+                                            text: 'Coupon Discount:',
+                                            style: 'summaryLabel',
+                                        },
+                                        {
+                                            text: `${order.coupon_discount.toString()}`,
+                                            style: 'summaryValue',
+                                        },
                                     ],
                                     [
-                                        { text: 'Final Total:', style: 'summaryLabelBold' },
-                                        { text: `${order.total_price_with_discount.toFixed(0)}`, style: 'summaryValueBold' }
-                                    ]
-                                ]
+                                        {
+                                            text: 'Final Total:',
+                                            style: 'summaryLabelBold',
+                                        },
+                                        {
+                                            text: `${order.total_price_with_discount.toFixed(0)}`,
+                                            style: 'summaryValueBold',
+                                        },
+                                    ],
+                                ],
                             },
                             layout: {
-                                hLineWidth: (i, node) => (i === 0 || i === node.table.body.length) ? 1 : 0.5,
+                                hLineWidth: (i, node) =>
+                                    i === 0 || i === node.table.body.length
+                                        ? 1
+                                        : 0.5,
                                 vLineWidth: () => 0,
-                                hLineColor: (i, node) => (i === 0 || i === node.table.body.length) ? '#000000' : '#CCCCCC',
+                                hLineColor: (i, node) =>
+                                    i === 0 || i === node.table.body.length
+                                        ? '#000000'
+                                        : '#CCCCCC',
                                 paddingLeft: () => 15,
                                 paddingRight: () => 15,
                                 paddingTop: () => 8,
-                                paddingBottom: () => 8
-                            }
-                        }
+                                paddingBottom: () => 8,
+                            },
+                        },
                     ],
-                    margin: [0, 20, 0, 20]
-                }
+                    margin: [0, 20, 0, 20],
+                },
             ],
             styles: {
                 logo: {
                     font: 'Helvetica',
                     fontSize: 24,
                     bold: true,
-                    margin: [0, 0, 0, 5]
+                    margin: [0, 0, 0, 5],
                 },
                 logoSubtext: {
                     font: 'Helvetica',
                     fontSize: 10,
-                    margin: [0, 0, 0, 20]
+                    margin: [0, 0, 0, 20],
                 },
                 invoiceTitle: {
                     font: 'Helvetica',
                     fontSize: 28,
                     bold: true,
-                    margin: [0, 0, 0, 5]
+                    margin: [0, 0, 0, 5],
                 },
                 invoiceSubtitle: {
                     font: 'Helvetica',
                     fontSize: 12,
-                    color: '#666666'
+                    color: '#666666',
                 },
                 sectionHeader: {
                     font: 'Helvetica',
                     fontSize: 14,
                     bold: true,
-                    margin: [0, 0, 0, 10]
+                    margin: [0, 0, 0, 10],
                 },
                 labelText: {
                     font: 'Helvetica',
                     fontSize: 10,
-                    color: '#666666'
+                    color: '#666666',
                 },
                 valueText: {
                     font: 'Helvetica',
                     fontSize: 11,
-                    bold: true
+                    bold: true,
                 },
                 boldText: {
                     font: 'Helvetica',
                     fontSize: 11,
                     bold: true,
-                    margin: [0, 5, 0, 3]
+                    margin: [0, 5, 0, 3],
                 },
                 normalText: {
                     font: 'Helvetica',
                     fontSize: 10,
-                    margin: [0, 0, 0, 3]
+                    margin: [0, 0, 0, 3],
                 },
                 tableHeader: {
                     font: 'Helvetica',
@@ -379,59 +458,59 @@ const OrderInvoice = async (req, res) => {
                     bold: true,
                     fillColor: '#F8F9FA',
                     color: '#000000',
-                    margin: [0, 5, 0, 5]
+                    margin: [0, 5, 0, 5],
                 },
                 tableCell: {
                     font: 'Helvetica',
                     fontSize: 10,
-                    margin: [0, 5, 0, 5]
+                    margin: [0, 5, 0, 5],
                 },
                 tableCellBold: {
                     font: 'Helvetica',
                     fontSize: 10,
                     bold: true,
-                    margin: [0, 5, 0, 5]
+                    margin: [0, 5, 0, 5],
                 },
                 summary: {
-                    margin: [0, 20, 0, 0]
+                    margin: [0, 20, 0, 0],
                 },
                 summaryLabel: {
                     font: 'Helvetica',
                     fontSize: 10,
-                    margin: [0, 5, 0, 5]
+                    margin: [0, 5, 0, 5],
                 },
                 summaryValue: {
                     font: 'Helvetica',
                     fontSize: 10,
                     alignment: 'right',
-                    margin: [0, 5, 0, 5]
+                    margin: [0, 5, 0, 5],
                 },
                 summaryLabelBold: {
                     font: 'Helvetica',
                     fontSize: 11,
                     bold: true,
-                    margin: [0, 5, 0, 5]
+                    margin: [0, 5, 0, 5],
                 },
                 summaryValueBold: {
                     font: 'Helvetica',
                     fontSize: 11,
                     bold: true,
                     alignment: 'right',
-                    margin: [0, 5, 0, 5]
-                }
+                    margin: [0, 5, 0, 5],
+                },
             },
             defaultStyle: {
                 font: 'Helvetica',
-                fontSize: 10
-            }
+                fontSize: 10,
+            },
         };
 
         const pdfDoc = printer.createPdfKitDocument(docDefinition);
 
-        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader('Content-Type', 'application/pdf');
         res.setHeader(
-            "Content-Disposition",
-            `attachment; filename=COZWAY-invoice-${order.order_id}.pdf`
+            'Content-Disposition',
+            `attachment; filename=COZWAY-invoice-${order.order_id}.pdf`,
         );
 
         pdfDoc.pipe(res);
@@ -440,16 +519,14 @@ const OrderInvoice = async (req, res) => {
         console.error(error);
         return res.status(500).json({
             success: false,
-            message: 'Server error'
+            message: 'Server error',
         });
     }
 };
-
-
 
 module.exports = {
     updateProfile,
     getUserData,
     changePassword,
-    OrderInvoice
+    OrderInvoice,
 };

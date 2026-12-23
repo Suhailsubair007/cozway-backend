@@ -1,30 +1,28 @@
-const jwt = require("jsonwebtoken");
+const jwt = require('jsonwebtoken');
 
 function genarateAccesTocken(res, admin) {
-  const token = jwt.sign({ admin }, process.env.ACCESS_TOKEN_SECRET, {
-    expiresIn: "1m",
-  });
+    const token = jwt.sign({ admin }, process.env.ACCESS_TOKEN_SECRET, {
+        expiresIn: '1m',
+    });
 
-  res.cookie("accessToken", token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV !== 'development',
-    sameSite: "strict",
-    maxAge: 1 * 60 * 1000,
-  });
+    res.cookie('accessToken', token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV !== 'development',
+        sameSite: 'strict',
+        maxAge: 1 * 60 * 1000,
+    });
 }
 function genarateAccesTockenUser(res, user) {
-  const token = jwt.sign({ user }, process.env.ACCESS_TOKEN_SECRET, {
-    expiresIn: "1m",
-  });
+    const token = jwt.sign({ user }, process.env.ACCESS_TOKEN_SECRET, {
+        expiresIn: '1m',
+    });
 
-  res.cookie("userAccessTocken", token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV !== 'development',
-    sameSite: "strict",
-    maxAge: 1 * 60 * 1000,
-  });
+    res.cookie('userAccessTocken', token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV !== 'development',
+        sameSite: 'strict',
+        maxAge: 1 * 60 * 1000,
+    });
 }
-
-
 
 module.exports = { genarateAccesTocken, genarateAccesTockenUser };

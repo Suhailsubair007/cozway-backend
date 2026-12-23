@@ -1,4 +1,3 @@
-
 const Category = require('../../model/Category');
 
 //POST controller for add hte categories for admin....
@@ -9,7 +8,7 @@ const addCategory = async (req, res) => {
         const existingCategory = await Category.findOne({ name });
         if (existingCategory) {
             return res.status(400).json({
-                error: 'Category with this name already exists'
+                error: 'Category with this name already exists',
             });
         }
 
@@ -24,16 +23,15 @@ const addCategory = async (req, res) => {
 
         res.status(201).json({
             message: 'Category added successfully',
-            category: newCategory
+            category: newCategory,
         });
     } catch (error) {
         console.error(error);
         res.status(500).json({
-            error: 'Server error'
+            error: 'Server error',
         });
     }
 };
-
 
 //PUT --Update the categories in the admin...
 const updateCategory = async (req, res) => {
@@ -43,38 +41,39 @@ const updateCategory = async (req, res) => {
         const updatedCategory = await Category.findByIdAndUpdate(
             id,
             { name, description },
-            { returnDocument: 'after', runValidators: true }
+            { returnDocument: 'after', runValidators: true },
         );
 
         if (!updatedCategory) {
             return res.status(404).json({
-                message: 'Category not found'
+                message: 'Category not found',
             });
         }
 
         res.status(200).json({
             message: 'Category updated successfully',
-            category: updatedCategory
+            category: updatedCategory,
         });
     } catch (error) {
         res.status(500).json({
-            error: 'Server error'
+            error: 'Server error',
         });
     }
 };
 
-
 //GET-- get the categories for displa in the admin...
 const getCategories = async (req, res) => {
     try {
-        const categories = await Category.find({}, '_id name description is_active');
+        const categories = await Category.find(
+            {},
+            '_id name description is_active',
+        );
         res.status(200).json(categories);
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Server error' });
     }
 };
-
 
 //GET-- fetch the purticular cateegories to edit...
 const fetchCategoryById = async (req, res) => {
@@ -84,7 +83,7 @@ const fetchCategoryById = async (req, res) => {
 
         if (!category) {
             return res.status(404).json({
-                message: 'Category not found'
+                message: 'Category not found',
             });
         }
 
@@ -92,12 +91,10 @@ const fetchCategoryById = async (req, res) => {
     } catch (error) {
         console.error('Error fetching category:', error);
         res.status(500).json({
-            message: 'Server error. Please try again later.'
+            message: 'Server error. Please try again later.',
         });
     }
 };
-
-
 
 //PATCH -- Update the category ststus...
 const updateCategoryStatus = async (req, res) => {
@@ -108,12 +105,12 @@ const updateCategoryStatus = async (req, res) => {
         const updatedCategory = await Category.findByIdAndUpdate(
             id,
             { is_active },
-            { returnDocument: 'after' }
+            { returnDocument: 'after' },
         );
 
         if (!updatedCategory) {
             return res.status(404).json({
-                message: 'Category not found'
+                message: 'Category not found',
             });
         }
 
@@ -121,13 +118,10 @@ const updateCategoryStatus = async (req, res) => {
     } catch (error) {
         console.error(error);
         res.status(500).json({
-            message: 'Error updating category status'
+            message: 'Error updating category status',
         });
     }
 };
-
-
-
 
 module.exports = {
     addCategory,

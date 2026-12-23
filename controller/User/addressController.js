@@ -1,13 +1,34 @@
 const { IdentityPoolClient } = require('google-auth-library');
-const Address = require('../../model/Addres')
-
+const Address = require('../../model/Addres');
 
 //POST-adding new address in the profile page for a purticulasr user
 const userAddAddress = async (req, res) => {
     try {
-        const { name, phone, address, district, state, city, pincode, alternatePhone, landmark, user } = req.body;
-        if (!name || !phone || !address || !district || !state || !city || !pincode || !user) {
-            return res.status(400).json({ message: 'All required fields must be provided' });
+        const {
+            name,
+            phone,
+            address,
+            district,
+            state,
+            city,
+            pincode,
+            alternatePhone,
+            landmark,
+            user,
+        } = req.body;
+        if (
+            !name ||
+            !phone ||
+            !address ||
+            !district ||
+            !state ||
+            !city ||
+            !pincode ||
+            !user
+        ) {
+            return res
+                .status(400)
+                .json({ message: 'All required fields must be provided' });
         }
 
         const newAddress = new Address({
@@ -20,24 +41,22 @@ const userAddAddress = async (req, res) => {
             pincode,
             alternatePhone,
             landmark,
-            user
+            user,
         });
 
         const savedAddress = await newAddress.save();
         res.status(201).json({
             message: 'Address added successfully',
-            address: savedAddress
+            address: savedAddress,
         });
     } catch (error) {
-        console.error("Error addinggg address:", error); 
+        console.error('Error addinggg address:', error);
         res.status(500).json({
             message: 'An error occurred while adding the address',
-            error: error.message
+            error: error.message,
         });
     }
 };
-
-
 
 //GET- Getting user address that are avilabe to diplay in the profile and chaeckout page..
 const getUserAddresses = async (req, res) => {
@@ -51,21 +70,22 @@ const getUserAddresses = async (req, res) => {
         const addresses = await Address.find({ user: userId });
 
         if (addresses.length === 0) {
-            return res.status(404).json({ message: 'No addresses found for this user' });
+            return res
+                .status(404)
+                .json({ message: 'No addresses found for this user' });
         }
 
         res.status(200).json({
             message: 'Addresses fetched successfully',
-            addresses
+            addresses,
         });
     } catch (error) {
         res.status(500).json({
             message: 'An error occurred while fetching addresses',
-            error: error.message
+            error: error.message,
         });
     }
 };
-
 
 //DELETE- controller for delete the purlicular address fom the db... findbyid and delete
 const deleteUserAddress = async (req, res) => {
@@ -84,16 +104,15 @@ const deleteUserAddress = async (req, res) => {
 
         res.status(200).json({
             message: 'Address deleted successfully',
-            address: deletedAddress
+            address: deletedAddress,
         });
     } catch (error) {
         res.status(500).json({
             message: 'An error occurred while deleting the address',
-            error: error.message
+            error: error.message,
         });
     }
 };
-
 
 //GET -Used for fetching the details of the purticular address
 const getAddressById = async (req, res) => {
@@ -112,29 +131,35 @@ const getAddressById = async (req, res) => {
 
         res.status(200).json({
             message: 'Address fetched successfully',
-            address
+            address,
         });
     } catch (error) {
         res.status(500).json({
             message: 'An error occurred while fetching the address',
-            error: error.message
+            error: error.message,
         });
     }
 };
-
-
 
 //PUT -Updating a specific address with individual fields
 const updateUserAddress = async (req, res) => {
     try {
         const { id } = req.params;
-        const { name, phone, address, district, state, city, pincode, alternatePhone, landmark } = req.body;
+        const {
+            name,
+            phone,
+            address,
+            district,
+            state,
+            city,
+            pincode,
+            alternatePhone,
+            landmark,
+        } = req.body;
 
         if (!id) {
             return res.status(400).json({ message: 'Address ID is required' });
         }
-
-
 
         const updateFields = {};
         if (name) updateFields.name = name;
@@ -147,12 +172,10 @@ const updateUserAddress = async (req, res) => {
         if (alternatePhone) updateFields.alternatePhone = alternatePhone;
         if (landmark) updateFields.landmark = landmark;
 
-
-
         const updatedAddress = await Address.findByIdAndUpdate(
             id,
             { $set: updateFields },
-            { returnDocument: 'after' } 
+            { returnDocument: 'after' },
         );
 
         if (!updatedAddress) {
@@ -161,24 +184,21 @@ const updateUserAddress = async (req, res) => {
 
         res.status(200).json({
             message: 'Address updated successfully',
-            address: updatedAddress
+            address: updatedAddress,
         });
     } catch (error) {
-        console.error("Error updating address:", error); 
+        console.error('Error updating address:', error);
         res.status(500).json({
             message: 'An error occurred while updating the address',
-            error: error.message
+            error: error.message,
         });
     }
 };
-
-
-
 
 module.exports = {
     userAddAddress,
     getUserAddresses,
     deleteUserAddress,
     getAddressById,
-    updateUserAddress
+    updateUserAddress,
 };

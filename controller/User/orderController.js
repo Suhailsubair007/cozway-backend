@@ -1,35 +1,33 @@
 const Order = require('../../model/order');
-const Cart = require('../../model/cart')
+const Cart = require('../../model/cart');
 const Product = require('../../model/Product');
-const Wallet = require('../../model/Wallet')
-const Coupon = require('../../model/coupun')
-
+const Wallet = require('../../model/Wallet');
+const Coupon = require('../../model/coupun');
 
 const getCheckoutCartItems = async (req, res) => {
     try {
         const { userId } = req.params;
 
-        const cartItems = await Cart.findOne({ userId })
-            .populate({
-                path: 'products.productId',
-                populate: [
-                    {
-                        path: 'category',
-                        select: 'name'
-                    },
-                    {
-                        path: 'offer',
-                        select: 'offer_value'
-                    }
-                ]
-            });
+        const cartItems = await Cart.findOne({ userId }).populate({
+            path: 'products.productId',
+            populate: [
+                {
+                    path: 'category',
+                    select: 'name',
+                },
+                {
+                    path: 'offer',
+                    select: 'offer_value',
+                },
+            ],
+        });
 
         if (!cartItems) {
             return res.status(404).json({ message: 'Cart not found' });
         }
 
-        const filtered = cartItems.products.filter((item) =>
-            item.quantity > 0 && item.productId.is_active
+        const filtered = cartItems.products.filter(
+            (item) => item.quantity > 0 && item.productId.is_active,
         );
 
         filtered.forEach((item) => {
@@ -43,8 +41,19 @@ const getCheckoutCartItems = async (req, res) => {
                     item.quantity = 1;
                 }
 
-                item.totalProductPrice = (item.offerPrice - (item.offerPrice * (item.productId?.offer?.offer_value ? item.productId?.offer?.offer_value : 0) / 100)) * item.quantity;
-                item.discount = (((item.price - item.offerPrice) / item.price) * 100) + (item.productId?.offer?.offer_value ? item.productId?.offer?.offer_value : 0);
+                item.totalProductPrice =
+                    (item.offerPrice -
+                        (item.offerPrice *
+                            (item.productId?.offer?.offer_value
+                                ? item.productId?.offer?.offer_value
+                                : 0)) /
+                            100) *
+                    item.quantity;
+                item.discount =
+                    ((item.price - item.offerPrice) / item.price) * 100 +
+                    (item.productId?.offer?.offer_value
+                        ? item.productId?.offer?.offer_value
+                        : 0);
             }
         });
 
@@ -54,16 +63,15 @@ const getCheckoutCartItems = async (req, res) => {
 
         res.status(200).json({
             success: true,
-            message: "CHECKOUT CART ITEMS FETCHED",
+            message: 'CHECKOUT CART ITEMS FETCHED',
             products: filtered,
-            totalCartPrice
+            totalCartPrice,
         });
     } catch (error) {
-        console.error("Error fetching checkout cart items:", error);
+        console.error('Error fetching checkout cart items:', error);
         res.status(500).json({ message: 'Server error' });
     }
 };
-
 
 const checkStockAvailability = async (req, res) => {
     try {
@@ -75,29 +83,31 @@ const checkStockAvailability = async (req, res) => {
             if (!product || !product.is_active) {
                 return res.status(400).json({
                     success: false,
-                    message: `The product ${item.productId.name} has been blocked by the admin.`
+                    message: `The product ${item.productId.name} has been blocked by the admin.`,
                 });
             }
 
-            const currentProduct = product.sizes.find(s => s.size === item.size);
+            const currentProduct = product.sizes.find(
+                (s) => s.size === item.size,
+            );
             if (!currentProduct || currentProduct.stock < item.quantity) {
                 return res.status(400).json({
                     success: false,
-                    message: `Currently, the quantity of ${product.name} for size ${item.size} is out of stock!`
+                    message: `Currently, the quantity of ${product.name} for size ${item.size} is out of stock!`,
                 });
             }
         }
 
         return res.status(200).json({
             success: true,
-            message: "All items are in stock"
+            message: 'All items are in stock',
         });
     } catch (error) {
         console.error(error);
         return res.status(500).json({
             success: false,
-            message: "Error checking stock availability",
-            error: error.message
+            message: 'Error checking stock availability',
+            error: error.message,
         });
     }
 };
@@ -115,22 +125,21 @@ const createOrder = async (req, res) => {
             coupon_discount,
             total_price_with_discount,
             shipping_fee,
-            coupon
+            coupon,
         } = req.body;
-
-
-
 
         const discountAmount = (subtotal * total_discount) / 100;
         const calculatedTotal = subtotal - discountAmount + shipping_fee;
 
         if (total_price_with_discount === 0) {
-            return res.status(200), json({
-                sucess: false,
-                message: "Cannot place the order"
-            })
+            return (
+                res.status(200),
+                json({
+                    sucess: false,
+                    message: 'Cannot place the order',
+                })
+            );
         }
-
 
         for (const item of order_items) {
             const product = await Product.findById(item.productId._id);
@@ -138,41 +147,50 @@ const createOrder = async (req, res) => {
             if (!product || !product.is_active) {
                 return res.status(400).json({
                     success: false,
-                    message: `The product ${item.productId.name} has been blocked by the admin.`
+                    message: `The product ${item.productId.name} has been blocked by the admin.`,
                 });
             }
 
-            const currentProduct = product.sizes.find(s => s.size === item.size);
+            const currentProduct = product.sizes.find(
+                (s) => s.size === item.size,
+            );
             if (currentProduct && currentProduct.stock < item.quantity) {
                 return res.status(400).json({
                     success: false,
-                    message: `Currently, the quantity of ${product.name} for size ${item.size} is out of stock!`
+                    message: `Currently, the quantity of ${product.name} for size ${item.size} is out of stock!`,
                 });
             }
         }
 
-        if (payment_method === 'Cash on Delivery' && total_price_with_discount > 1200) {
+        if (
+            payment_method === 'Cash on Delivery' &&
+            total_price_with_discount > 1200
+        ) {
             return res.status(400).json({
                 sucess: false,
-                message: "COD is not availble for above 1200 Rs"
-            })
+                message: 'COD is not availble for above 1200 Rs',
+            });
         }
-
 
         // Check if payment method is wallet...
         if (payment_method === 'Wallet') {
             const wallet = await Wallet.findOne({ user: userId });
             if (!wallet || wallet.balance < total_price_with_discount) {
-                return res.status(400).json({ success: false, message: "Insufficient wallet balance" });
+                return res.status(400).json({
+                    success: false,
+                    message: 'Insufficient wallet balance',
+                });
             }
         }
 
-        const products = order_items.map(item => {
+        const products = order_items.map((item) => {
             const discountedPrice =
                 item.offerPrice -
                 (item.offerPrice *
-                    (item.productId?.offer?.offer_value ?
-                        item.productId.offer.offer_value : 0)) / 100;
+                    (item.productId?.offer?.offer_value
+                        ? item.productId.offer.offer_value
+                        : 0)) /
+                    100;
             return {
                 product: item.productId,
                 quantity: item.quantity,
@@ -180,8 +198,8 @@ const createOrder = async (req, res) => {
                 selectedSize: item.size,
                 discount: item.discount,
                 totalProductPrice: (discountedPrice * item.quantity).toFixed(0),
-                order_status: "pending",
-                size: item.size
+                order_status: 'pending',
+                size: item.size,
             };
         });
 
@@ -191,13 +209,14 @@ const createOrder = async (req, res) => {
             total_amount: subtotal,
             shipping_address: address,
             payment_method: payment_method,
-            payment_status: payment_method === "Cash on Delivery" ? "Pending" : "Paid",
+            payment_status:
+                payment_method === 'Cash on Delivery' ? 'Pending' : 'Paid',
             total_discount,
             coupon_discount,
             payment_status: payment_status,
             total_price_with_discount,
             shipping_fee,
-            coupon
+            coupon,
         });
 
         // Update product stock
@@ -205,14 +224,14 @@ const createOrder = async (req, res) => {
             await Product.findOneAndUpdate(
                 {
                     _id: item.productId._id,
-                    'sizes.size': item.size
+                    'sizes.size': item.size,
                 },
                 {
                     $inc: {
                         'sizes.$.stock': -item.quantity,
-                        'totalStock': -item.quantity
-                    }
-                }
+                        totalStock: -item.quantity,
+                    },
+                },
             );
         }
 
@@ -222,24 +241,24 @@ const createOrder = async (req, res) => {
             {
                 $pull: {
                     products: {
-                        $or: order_items.map(orderItem => ({
+                        $or: order_items.map((orderItem) => ({
                             productId: orderItem.productId._id,
-                            size: orderItem.size
-                        }))
-                    }
-                }
-            }
+                            size: orderItem.size,
+                        })),
+                    },
+                },
+            },
         );
 
         const updatedCart = await Cart.findOne({ userId });
         if (updatedCart) {
             const newTotalCartPrice = updatedCart.products.reduce(
                 (total, item) => total + item.totalProductPrice,
-                0
+                0,
             );
             await Cart.findOneAndUpdate(
                 { userId },
-                { totalCartPrice: newTotalCartPrice }
+                { totalCartPrice: newTotalCartPrice },
             );
         }
 
@@ -252,12 +271,12 @@ const createOrder = async (req, res) => {
                         transactions: {
                             order_id: order._id,
                             transaction_date: new Date(),
-                            transaction_type: "debit",
-                            transaction_status: "completed",
-                            amount: total_price_with_discount
-                        }
-                    }
-                }
+                            transaction_type: 'debit',
+                            transaction_status: 'completed',
+                            amount: total_price_with_discount,
+                        },
+                    },
+                },
             );
         }
 
@@ -265,35 +284,40 @@ const createOrder = async (req, res) => {
             await Coupon.findOneAndUpdate(
                 {
                     code: coupon,
-                    'users_applied.user': { $ne: userId }
+                    'users_applied.user': { $ne: userId },
                 },
                 {
                     $push: {
                         users_applied: {
                             user: userId,
-                            used_count: 1
-                        }
-                    }
-                }
+                            used_count: 1,
+                        },
+                    },
+                },
             );
 
             await Coupon.findOneAndUpdate(
                 {
                     code: coupon,
-                    'users_applied.user': userId
+                    'users_applied.user': userId,
                 },
                 {
                     $inc: {
-                        'users_applied.$.used_count': 1
-                    }
-                }
+                        'users_applied.$.used_count': 1,
+                    },
+                },
             );
         }
-        return res.status(201).json({ order, success: true, message: "Order Placed" });
-
+        return res
+            .status(201)
+            .json({ order, success: true, message: 'Order Placed' });
     } catch (error) {
         console.error(error);
-        return res.status(500).json({ success: false, message: "Failed to place order", error: error.message });
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to place order',
+            error: error.message,
+        });
     }
 };
 
@@ -315,28 +339,35 @@ const getUserOrders = async (req, res) => {
                 select: 'name price images category',
                 populate: {
                     path: 'category',
-                    select: 'name'
-                }
+                    select: 'name',
+                },
             })
             .skip(skip)
             .limit(limit)
             .sort({ placed_at: -1 });
 
         if (!orders.length) {
-            return res.status(404).json({ success: false, message: 'No orders found for this user' });
+            return res.status(404).json({
+                success: false,
+                message: 'No orders found for this user',
+            });
         }
 
         res.status(200).json({
             success: true,
-            message: "User orders fetched successfully",
+            message: 'User orders fetched successfully',
             orders,
             currentPage: page,
             totalPages,
-            totalOrders
+            totalOrders,
         });
     } catch (error) {
-        console.error("Error fetching user orders:", error);
-        res.status(500).json({ success: false, message: 'Server error', error });
+        console.error('Error fetching user orders:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Server error',
+            error,
+        });
     }
 };
 
@@ -345,38 +376,38 @@ const getOrderById = async (req, res) => {
     try {
         const { orderId } = req.params;
 
-        const order = await Order.findOne({ _id: orderId })
-            .populate({
-                path: 'order_items.product',
-                model: 'Product',
-                select: 'name price offerPrice images category offer',
-                populate: [
-                    {
-                        path: 'offer',
-                        select: 'name offer_value'
-                    },
-                    {
-                        path: 'category',
-                        select: 'name'
-                    }
-                ],
-            });
+        const order = await Order.findOne({ _id: orderId }).populate({
+            path: 'order_items.product',
+            model: 'Product',
+            select: 'name price offerPrice images category offer',
+            populate: [
+                {
+                    path: 'offer',
+                    select: 'name offer_value',
+                },
+                {
+                    path: 'category',
+                    select: 'name',
+                },
+            ],
+        });
 
         if (!order) {
-            return res.status(404).json({ success: false, message: 'Order not found' });
+            return res
+                .status(404)
+                .json({ success: false, message: 'Order not found' });
         }
         res.status(200).json({
             success: true,
-            message: "Order fetched successfully",
-            order
+            message: 'Order fetched successfully',
+            order,
         });
-
     } catch (error) {
-        console.error("Error fetching order:", error);
+        console.error('Error fetching order:', error);
         res.status(500).json({
             success: false,
             message: 'Server error',
-            error: error.message
+            error: error.message,
         });
     }
 };
@@ -385,56 +416,66 @@ const cancelOrder = async (req, res) => {
     try {
         const { userId } = req.body;
         const { orderId, productId } = req.params;
-        const order = await Order.findById(orderId).populate('order_items.product');
+        const order = await Order.findById(orderId).populate(
+            'order_items.product',
+        );
         if (!order) {
             return res.status(404).json({
                 success: false,
-                message: "Order not found."
+                message: 'Order not found.',
             });
         }
 
         const orderItem = order.order_items.find(
-            item => item._id.toString() === productId
+            (item) => item._id.toString() === productId,
         );
 
         if (!orderItem) {
             return res.status(404).json({
                 success: false,
-                message: "Product not found in order..."
+                message: 'Product not found in order...',
             });
         }
         if (orderItem.order_status === 'cancelled') {
             return res.status(400).json({
                 success: false,
-                message: "Order is already canceled."
+                message: 'Order is already canceled.',
             });
         }
-        if (orderItem.order_status === 'shipped' || orderItem.order_status === 'delivered') {
+        if (
+            orderItem.order_status === 'shipped' ||
+            orderItem.order_status === 'delivered'
+        ) {
             return res.status(400).json({
                 success: false,
-                message: "Cannot cancel shipped or delivered products"
+                message: 'Cannot cancel shipped or delivered products',
             });
         }
-        if (order.payment_status === "Failed") {
+        if (order.payment_status === 'Failed') {
             return res.status(400).json({
                 success: false,
-                message: "Cannot cancel the order because the payment has failed."
+                message:
+                    'Cannot cancel the order because the payment has failed.',
             });
         }
 
         let refundAmount = orderItem.totalProductPrice;
         if (order.coupon_discount > 0) {
-            const totalOrderValue = order.order_items.reduce((sum, item) => sum + item.totalProductPrice, 0);
-            const itemProportion = orderItem.totalProductPrice / totalOrderValue;
+            const totalOrderValue = order.order_items.reduce(
+                (sum, item) => sum + item.totalProductPrice,
+                0,
+            );
+            const itemProportion =
+                orderItem.totalProductPrice / totalOrderValue;
             const itemCouponDiscount = order.coupon_discount * itemProportion;
             refundAmount -= itemCouponDiscount;
         }
 
-
-
         const product = await Product.findById(orderItem.product);
         if (product) {
-            const sizeIndex = product.sizes.findIndex(s => s.size === orderItem.selectedSize);
+            const sizeIndex = product.sizes.findIndex(
+                (s) => s.size === orderItem.selectedSize,
+            );
             if (sizeIndex !== -1) {
                 product.sizes[sizeIndex].stock += orderItem.quantity;
                 product.totalStock += orderItem.quantity;
@@ -442,78 +483,81 @@ const cancelOrder = async (req, res) => {
             }
         }
 
-        if (order.payment_status === "Paid") {
-            if (order.payment_method === "Wallet" || order.payment_method === "RazorPay") {
+        if (order.payment_status === 'Paid') {
+            if (
+                order.payment_method === 'Wallet' ||
+                order.payment_method === 'RazorPay'
+            ) {
                 let wallet = await Wallet.findOne({ user: userId });
 
                 if (!wallet) {
                     wallet = new Wallet({
                         user: userId,
                         balance: 0,
-                        transactions: []
+                        transactions: [],
                     });
                 }
                 wallet.balance += refundAmount;
                 wallet?.transactions.push({
                     order_id: order._id,
                     transaction_date: new Date(),
-                    transaction_type: "credit",
-                    transaction_status: "completed",
+                    transaction_type: 'credit',
+                    transaction_status: 'completed',
                     amount: refundAmount,
                 });
 
                 await wallet.save();
             }
-        } 
+        }
 
         orderItem.order_status = 'cancelled';
         await order.save();
 
         res.status(200).json({
             success: true,
-            message: "Order canceled, stock updated, and wallet refunded successfully."
+            message:
+                'Order canceled, stock updated, and wallet refunded successfully.',
         });
     } catch (error) {
-        console.error("Error canceling order:", error);
+        console.error('Error canceling order:', error);
         res.status(500).json({
             success: false,
-            message: "Failed to cancel order",
-            error: error.message
+            message: 'Failed to cancel order',
+            error: error.message,
         });
     }
 };
 
 const returnRequest = async (req, res) => {
-
     try {
         const { productId, orderId } = req.params;
         const { returnReason, returnComments } = req.body;
 
-        const order = await Order.findOne({ _id: orderId })
+        const order = await Order.findOne({ _id: orderId });
 
         if (!order) {
             return res.status(404).json({
                 sucess: false,
-                message: "Order not found.."
-            })
+                message: 'Order not found..',
+            });
         }
 
         const product = order.order_items.find(
-            (item) => item._id.toString() === productId
+            (item) => item._id.toString() === productId,
         );
 
         if (!product) {
             return res.status(404).json({
                 sucess: false,
-                message: "product not found.."
+                message: 'product not found..',
             });
         }
 
         if (product.return_request.is_requested) {
             return res.status(400).json({
                 sucess: false,
-                message: "Return request alredy exist.."
-            })
+                message: 'Return request alredy exist..',
+            });
         }
 
         product.return_request = {
@@ -522,54 +566,53 @@ const returnRequest = async (req, res) => {
             comment: returnComments,
             is_approved: false,
             is_response_send: false,
-        }
+        };
         await order.save();
 
         res.status(200).json({
             success: true,
-            message: "Return request submitted successfully.",
+            message: 'Return request submitted successfully.',
             order,
         });
-
-
     } catch (error) {
-        console.error("Error canceling order:", error);
+        console.error('Error canceling order:', error);
         res.status(500).json({
             success: false,
-            message: "Failed to cancel order",
-            error: error.message
+            message: 'Failed to cancel order',
+            error: error.message,
         });
     }
-
-}
+};
 
 const failedPaymet = async (req, res) => {
     try {
         const { orderId, status } = req.body;
-        const order = await Order.findByIdAndUpdate(orderId, {
-            $set: {
-                payment_status: status,
-            }
-        },
+        const order = await Order.findByIdAndUpdate(
+            orderId,
             {
-                returnDocument: 'after'
-            })
+                $set: {
+                    payment_status: status,
+                },
+            },
+            {
+                returnDocument: 'after',
+            },
+        );
 
         res.status(200).json({
             sucess: true,
-            message: "Orer status updated",
-            order
-        })
+            message: 'Orer status updated',
+            order,
+        });
     } catch (error) {
-        console.error("Error canceling order:", error);
+        console.error('Error canceling order:', error);
         res.status(500).json({
             success: false,
-            message: "Failed to cancel order",
-            error: error.message
+            message: 'Failed to cancel order',
+            error: error.message,
         });
     }
-}
-
+};
 
 module.exports = {
     createOrder,
@@ -579,9 +622,5 @@ module.exports = {
     cancelOrder,
     returnRequest,
     failedPaymet,
-    checkStockAvailability
+    checkStockAvailability,
 };
-
-
-
-

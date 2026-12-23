@@ -1,67 +1,73 @@
 const mongoose = require('mongoose');
 
-const couponSchema = new mongoose.Schema({
-    code: {
-        type: String,
-        required: true,
-        unique: true,
-        trim: true,
-        uppercase: true,
-    },
-    description: {
-        type: String,
-    },
-    discount_type: {
-        type: String,
-        required: true,
-        enum: ["percentage", "fixed"],
-    },
-    discount_value: {
-        type: Number,
-        required: true,
-        min: [0, "Discount value cannot be negative"],
-        validate: {
-            // `this` is the coupon on save(). In update queries it isn't, and the check is skipped.
-            validator: function (value) {
-                return !(this && this.discount_type === "percentage") || value <= 100;
-            },
-            message: "A percentage discount cannot be more than 100",
+const couponSchema = new mongoose.Schema(
+    {
+        code: {
+            type: String,
+            required: true,
+            unique: true,
+            trim: true,
+            uppercase: true,
         },
-    },
-    min_purchase_amount: {
-        type: Number,
-        default: 0,
-        min: [0, "Minimum purchase amount cannot be negative"],
-    },
-    max_discount_amount: {
-        type: Number,
-        default: null,
-        min: [0, "Maximum discount amount cannot be negative"],
-    },
-    expiration_date: {
-        type: Date,
-        required: true,
-    },
-    usage_limit: {
-        type: Number,
-        default: null,
-        min: [1, "Usage limit must be at least 1 if specified"],
-    },
-    users_applied: [
-        {
-            user: {
-                type: mongoose.Schema.Types.ObjectId,
-                ref: "User",
-            },
-            used_count: {
-                type: Number,
-                default: 0,
-                min: [0, "Used count cannot be negative"],
+        description: {
+            type: String,
+        },
+        discount_type: {
+            type: String,
+            required: true,
+            enum: ['percentage', 'fixed'],
+        },
+        discount_value: {
+            type: Number,
+            required: true,
+            min: [0, 'Discount value cannot be negative'],
+            validate: {
+                // `this` is the coupon on save(). In update queries it isn't, and the check is skipped.
+                validator: function (value) {
+                    return (
+                        !(this && this.discount_type === 'percentage') ||
+                        value <= 100
+                    );
+                },
+                message: 'A percentage discount cannot be more than 100',
             },
         },
-    ],
-}, { timestamps: true });
+        min_purchase_amount: {
+            type: Number,
+            default: 0,
+            min: [0, 'Minimum purchase amount cannot be negative'],
+        },
+        max_discount_amount: {
+            type: Number,
+            default: null,
+            min: [0, 'Maximum discount amount cannot be negative'],
+        },
+        expiration_date: {
+            type: Date,
+            required: true,
+        },
+        usage_limit: {
+            type: Number,
+            default: null,
+            min: [1, 'Usage limit must be at least 1 if specified'],
+        },
+        users_applied: [
+            {
+                user: {
+                    type: mongoose.Schema.Types.ObjectId,
+                    ref: 'User',
+                },
+                used_count: {
+                    type: Number,
+                    default: 0,
+                    min: [0, 'Used count cannot be negative'],
+                },
+            },
+        ],
+    },
+    { timestamps: true },
+);
 
-const Coupon = mongoose.model("Coupon", couponSchema);
+const Coupon = mongoose.model('Coupon', couponSchema);
 
 module.exports = Coupon;

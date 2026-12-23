@@ -1,8 +1,9 @@
-const crypto = require("crypto");
-const mongoose = require("mongoose");
+const crypto = require('crypto');
+const mongoose = require('mongoose');
 
 function generateReferralCode(length = 12) {
-    const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    const characters =
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
     let referralCode = '';
     for (let i = 0; i < length; i++) {
         referralCode += characters[crypto.randomInt(characters.length)];
@@ -10,41 +11,44 @@ function generateReferralCode(length = 12) {
     return referralCode;
 }
 
-const userSchema = new mongoose.Schema({
-    name: {
-        type: String,
-        required: true,
+const userSchema = new mongoose.Schema(
+    {
+        name: {
+            type: String,
+            required: true,
+        },
+        email: {
+            type: String,
+            required: true,
+            unique: true,
+            lowercase: true,
+            trim: true,
+        },
+        phone: {
+            type: String,
+            match: [/^\d{10}$/, 'Phone number must be 10 digits'],
+        },
+        password: {
+            type: String,
+        },
+        is_blocked: {
+            type: Boolean,
+            default: false,
+        },
+        googleId: {
+            type: String,
+        },
+        hasSeen: {
+            type: Boolean,
+            default: false,
+        },
+        referralCode: {
+            type: String,
+            unique: true,
+        },
     },
-    email: {
-        type: String,
-        required: true,
-        unique: true,
-        lowercase: true,
-        trim: true,
-    },
-    phone: {
-        type: String,
-        match: [/^\d{10}$/, 'Phone number must be 10 digits'],
-    },
-    password: {
-        type: String,
-    },
-    is_blocked: {
-        type: Boolean,
-        default: false,
-    },
-    googleId: {
-        type: String,
-    },
-    hasSeen: {
-        type: Boolean,
-        default: false,
-    },
-    referralCode: {
-        type: String,
-        unique: true,
-    },
-}, { timestamps: true });
+    { timestamps: true },
+);
 
 userSchema.pre('save', function () {
     if (this.isNew && !this.referralCode) {
@@ -52,4 +56,4 @@ userSchema.pre('save', function () {
     }
 });
 
-module.exports = mongoose.model("User", userSchema);
+module.exports = mongoose.model('User', userSchema);

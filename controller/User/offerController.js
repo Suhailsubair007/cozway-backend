@@ -1,5 +1,5 @@
-const User = require('../../model/User')
-const Wallet = require('../../model/Wallet')
+const User = require('../../model/User');
+const Wallet = require('../../model/Wallet');
 const mongoose = require('mongoose');
 
 //GET - ge the referal code to display it in the user side..
@@ -9,28 +9,27 @@ const getReferralCode = async (req, res) => {
 
         if (!userId) {
             return res.status(400).json({
-                message: "User ID is required"
+                message: 'User ID is required',
             });
         }
         const user = await User.findById(userId);
 
         if (!user) {
             return res.status(404).json({
-                message: "User not found"
+                message: 'User not found',
             });
         }
         return res.status(200).json({
-            message: "Referral code retrieved successfully",
+            message: 'Referral code retrieved successfully',
             referralCode: user.referralCode,
         });
     } catch (error) {
-        console.error("Error fetching referral code:", error);
+        console.error('Error fetching referral code:', error);
         return res.status(500).json({
-            message: "Internal Server Error"
+            message: 'Internal Server Error',
         });
     }
 };
-
 
 const getHasSeen = async (req, res) => {
     try {
@@ -38,20 +37,20 @@ const getHasSeen = async (req, res) => {
 
         if (!userId) {
             return res.status(400).json({
-                message: "User ID is required"
+                message: 'User ID is required',
             });
         }
 
         if (!mongoose.Types.ObjectId.isValid(userId)) {
             return res.status(400).json({
-                message: "Invalid User ID format"
+                message: 'Invalid User ID format',
             });
         }
         const user = await User.findById(userId);
 
         if (!user) {
             return res.status(404).json({
-                message: "User not found"
+                message: 'User not found',
             });
         }
 
@@ -59,10 +58,10 @@ const getHasSeen = async (req, res) => {
             hasSeen: user.hasSeen,
         });
     } catch (error) {
-        console.error("Error fetching...:", error);
+        console.error('Error fetching...:', error);
         return res.status(500).json({
-            message: "Internal Server Error",
-            error: error.message
+            message: 'Internal Server Error',
+            error: error.message,
         });
     }
 };
@@ -74,21 +73,21 @@ const applyReferralCode = async (req, res) => {
 
         if (!code || !userId) {
             return res.status(400).json({
-                message: "Referral code and User ID are required"
+                message: 'Referral code and User ID are required',
             });
         }
 
         const user = await User.findById(userId);
         if (!user) {
             return res.status(404).json({
-                message: "User not found"
+                message: 'User not found',
             });
         }
 
         const referredUser = await User.findOne({ referralCode: code });
         if (!referredUser) {
             return res.status(404).json({
-                message: "Referred user not found"
+                message: 'Referred user not found',
             });
         }
 
@@ -99,14 +98,14 @@ const applyReferralCode = async (req, res) => {
             userWallet = new Wallet({
                 user: userId,
                 balance: 0,
-                transactions: []
+                transactions: [],
             });
         }
         if (!referredWallet) {
             referredWallet = new Wallet({
                 user: referredUser._id,
                 balance: 0,
-                transactions: []
+                transactions: [],
             });
         }
 
@@ -120,18 +119,17 @@ const applyReferralCode = async (req, res) => {
         const transactionDate = new Date();
         const userTransaction = {
             transaction_date: transactionDate,
-            transaction_type: "credit",
-            transaction_status: "completed",
+            transaction_type: 'credit',
+            transaction_status: 'completed',
             amount: transactionAmount,
         };
 
         const referredTransaction = {
             transaction_date: transactionDate,
-            transaction_type: "credit",
-            transaction_status: "completed",
+            transaction_type: 'credit',
+            transaction_status: 'completed',
             amount: transactionAmount,
         };
-
 
         userWallet.balance += transactionAmount;
         userWallet.transactions.push(userTransaction);
@@ -142,19 +140,18 @@ const applyReferralCode = async (req, res) => {
         await referredWallet.save();
 
         return res.status(200).json({
-            message: "Referral code applied successfully",
+            message: 'Referral code applied successfully',
             userWalletBalance: userWallet.balance,
             referredWalletBalance: referredWallet.balance,
         });
     } catch (error) {
-        console.error("Error applying referral code:", error);
-        return res.status(500).json({ message: "Internal Server Error" });
+        console.error('Error applying referral code:', error);
+        return res.status(500).json({ message: 'Internal Server Error' });
     }
 };
 
 const skipRefferalOffer = async (req, res) => {
     try {
-
         const userId = req.user;
 
         const user = await User.findById(userId);
@@ -162,30 +159,27 @@ const skipRefferalOffer = async (req, res) => {
         if (!user) {
             return res.status(200).json({
                 sucess: false,
-                message: "User not found!"
-            })
+                message: 'User not found!',
+            });
         }
 
         user.hasSeen = true;
-        await user.save()
+        await user.save();
 
         res.status(200).json({
             sucess: true,
-            message: "Skipped",
-            hasSeen: user.hasSeen
-        })
-
-
+            message: 'Skipped',
+            hasSeen: user.hasSeen,
+        });
     } catch (error) {
-        console.error("Error applying referral code:", error);
-        return res.status(500).json({ message: "Internal Server Error" });
+        console.error('Error applying referral code:', error);
+        return res.status(500).json({ message: 'Internal Server Error' });
     }
-}
-
+};
 
 module.exports = {
     applyReferralCode,
     getHasSeen,
     getReferralCode,
-    skipRefferalOffer
-}
+    skipRefferalOffer,
+};

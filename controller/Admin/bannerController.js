@@ -1,6 +1,6 @@
-const Banner = require('../../model/Banner')
+const Banner = require('../../model/Banner');
 
-//POST - Add new banner 
+//POST - Add new banner
 const addBanner = async (req, res) => {
     try {
         const { image, heading, subHeading, description } = req.body;
@@ -22,7 +22,7 @@ const addBanner = async (req, res) => {
     } catch (error) {
         console.error('Error adding banner:', error);
         res.status(500).json({
-            message: 'Internal server error',   
+            message: 'Internal server error',
         });
     }
 };
@@ -43,7 +43,6 @@ const getAllBanners = async (req, res) => {
     }
 };
 
-
 //DELETE - Delete the banner from the admin side.
 const deleteBanner = async (req, res) => {
     try {
@@ -63,9 +62,8 @@ const deleteBanner = async (req, res) => {
     }
 };
 
-
 module.exports = {
     addBanner,
     getAllBanners,
-    deleteBanner
+    deleteBanner,
 };

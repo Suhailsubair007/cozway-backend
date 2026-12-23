@@ -27,21 +27,21 @@ async function sendVerificationEmail(email, otp) {
     try {
         await mailSender(
             email,
-            "Verification Email",
+            'Verification Email',
             `<h1>Please confirm your OTP</h1>
-             <p>Here is your OTP code: ${otp}</p>`
+             <p>Here is your OTP code: ${otp}</p>`,
         );
     } catch (error) {
-        console.log("Error occurred while sending email: ", error);
+        console.log('Error occurred while sending email: ', error);
         throw error;
     }
 }
 
 // Emails the code when a new OTP is created. If the email fails, the OTP isn't saved.
-otpSchema.pre("save", async function () {
+otpSchema.pre('save', async function () {
     if (this.isNew) {
         await sendVerificationEmail(this.email, this.otp);
     }
 });
 
-module.exports = mongoose.model("OTP", otpSchema);
+module.exports = mongoose.model('OTP', otpSchema);

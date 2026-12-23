@@ -1,7 +1,5 @@
-const User = require("../../model/User");
-const Order = require('../../model/order')
-
-
+const User = require('../../model/User');
+const Order = require('../../model/order');
 
 //GET ---Get the data of the users in the admin side....
 const getCoutomers = async (req, res) => {
@@ -9,13 +7,12 @@ const getCoutomers = async (req, res) => {
         const users = await User.find({});
         if (users) {
             res.status(200).json({
-                users
-
+                users,
             });
         }
     } catch (error) {
-        console.error("error", error);
-        res.status(500).json({ success: false, message: "Server error" });
+        console.error('error', error);
+        res.status(500).json({ success: false, message: 'Server error' });
     }
 };
 
@@ -25,7 +22,11 @@ const updateCoustomerStatus = async (req, res) => {
         const { id } = req.params;
         const { is_blocked } = req.body;
 
-        const updateStats = await User.findByIdAndUpdate(id, { is_blocked }, { returnDocument: 'after' })
+        const updateStats = await User.findByIdAndUpdate(
+            id,
+            { is_blocked },
+            { returnDocument: 'after' },
+        );
         if (!updateStats) {
             return res.status(404).json({ message: 'Product not found..' });
         }
@@ -35,8 +36,7 @@ const updateCoustomerStatus = async (req, res) => {
         console.error(error);
         res.status(500).json({ message: 'Error updating category status' });
     }
-
-}
+};
 
 const getOrderStatistics = async (req, res) => {
     try {
@@ -44,53 +44,62 @@ const getOrderStatistics = async (req, res) => {
         const totalUsers = await User.countDocuments();
 
         const totalPendingOrders = await Order.aggregate([
-            { $unwind: "$order_items" },
-            { $match: { "order_items.order_status": "pending" } },
-            { $count: "count" },
+            { $unwind: '$order_items' },
+            { $match: { 'order_items.order_status': 'pending' } },
+            { $count: 'count' },
         ]);
 
         const totalOrderRevenue = await Order.aggregate([
-            { $group: { _id: null, totalRevenue: { $sum: "$total_price_with_discount" } } },
+            {
+                $group: {
+                    _id: null,
+                    totalRevenue: { $sum: '$total_price_with_discount' },
+                },
+            },
         ]);
 
         // Monthly sales and customer data
         const monthlySalesData = await Order.aggregate([
             {
                 $group: {
-                    _id: { $dateToString: { format: "%Y-%m", date: "$placed_at" } },
-                    sales: { $sum: "$total_price_with_discount" },
-                    customers: { $addToSet: "$userId" }
-                }
+                    _id: {
+                        $dateToString: { format: '%Y-%m', date: '$placed_at' },
+                    },
+                    sales: { $sum: '$total_price_with_discount' },
+                    customers: { $addToSet: '$userId' },
+                },
             },
             {
                 $project: {
                     _id: 0,
-                    month: "$_id",
+                    month: '$_id',
                     sales: 1,
-                    customers: { $size: "$customers" }
-                }
+                    customers: { $size: '$customers' },
+                },
             },
-            { $sort: { month: 1 } }
+            { $sort: { month: 1 } },
         ]);
 
         // Yearly sales data
         const yearlySalesData = await Order.aggregate([
             {
                 $group: {
-                    _id: { $dateToString: { format: "%Y", date: "$placed_at" } },
-                    sales: { $sum: "$total_price_with_discount" },
-                    customers: { $addToSet: "$userId" }
-                }
+                    _id: {
+                        $dateToString: { format: '%Y', date: '$placed_at' },
+                    },
+                    sales: { $sum: '$total_price_with_discount' },
+                    customers: { $addToSet: '$userId' },
+                },
             },
             {
                 $project: {
                     _id: 0,
-                    year: "$_id",
+                    year: '$_id',
                     sales: 1,
-                    customers: { $size: "$customers" }
-                }
+                    customers: { $size: '$customers' },
+                },
             },
-            { $sort: { year: 1 } }
+            { $sort: { year: 1 } },
         ]);
 
         res.status(200).json({
@@ -99,18 +108,16 @@ const getOrderStatistics = async (req, res) => {
             totalPendingOrders: totalPendingOrders[0]?.count || 0,
             totalOrderRevenue: totalOrderRevenue[0]?.totalRevenue || 0,
             monthlySalesData,
-            yearlySalesData
+            yearlySalesData,
         });
     } catch (error) {
         console.error(error);
-        res.status(500).json({ error: "Failed to fetch order statistics" });
+        res.status(500).json({ error: 'Failed to fetch order statistics' });
     }
 };
-
-
 
 module.exports = {
     getCoutomers,
     updateCoustomerStatus,
-    getOrderStatistics
+    getOrderStatistics,
 };
