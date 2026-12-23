@@ -9,6 +9,7 @@ const mongoose = require('mongoose');
 const connectDB = require('./config/dbConfig');
 const userRouter = require('./routes/userRoute');
 const adminRouter = require('./routes/adminRoute');
+const { startOfferExpiryJob } = require('./jobs/offerExpiryJob');
 
 const app = express();
 const PORT = process.env.PORT || 8000;
@@ -66,6 +67,7 @@ app.use('/api/admin', adminRouter);
 const startServer = async () => {
     await connectDB();
     app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+    startOfferExpiryJob();
 };
 
 startServer().catch((err) => {

@@ -1,10 +1,32 @@
 const Coupon = require('../../model/coupun');
+const { hasEnded, notEndedFilter } = require('../../utils/storeDate');
+
+// The signed-in user's id. verifyUser sets req.user to the id from the access
+// token, or to the user document after a token refresh.
+const currentUserId = (req) => String(req.user?._id ?? req.user ?? '');
 
 //POST - Apply coupen controller
 const applyCoupon = async (req, res) => {
     try {
-        const { code, userId, subtotal } = req.body;
-        const coupon = await Coupon.findOne({ code: code.toUpperCase() });
+        const { code } = req.body;
+        const subtotal = Number(req.body.subtotal);
+        // Usage is counted for the signed-in user, not an id from the request.
+        const userId = currentUserId(req);
+
+        if (typeof code !== 'string' || !code.trim()) {
+            return res.status(400).json({
+                message: 'Enter a coupon code',
+            });
+        }
+        if (!Number.isFinite(subtotal) || subtotal <= 0) {
+            return res.status(400).json({
+                message: 'Invalid cart subtotal',
+            });
+        }
+
+        const coupon = await Coupon.findOne({
+            code: code.trim().toUpperCase(),
+        });
 
         if (!coupon) {
             return res.status(404).json({
@@ -12,8 +34,15 @@ const applyCoupon = async (req, res) => {
             });
         }
 
+        // A coupon works until the end of its last day in India.
+        if (hasEnded(coupon.expiration_date)) {
+            return res.status(400).json({
+                message: 'Coupon has expired',
+            });
+        }
+
         const userUsage = coupon.users_applied.find(
-            (u) => u.user.toString() === userId,
+            (u) => u.user && u.user.toString() === userId,
         );
 
         if (
@@ -32,12 +61,6 @@ const applyCoupon = async (req, res) => {
             });
         }
 
-        const currentDate = new Date();
-        if (currentDate > coupon.expiration_date) {
-            return res.status(400).json({
-                message: 'Coupon has expired',
-            });
-        }
         let discountAmount;
         if (coupon.discount_type === 'percentage') {
             discountAmount = Math.ceil(
@@ -58,8 +81,14 @@ const applyCoupon = async (req, res) => {
                 );
             }
         }
+        // Never more than the cart itself.
+        discountAmount = Math.min(discountAmount, subtotal);
+
+        // Other customers' usage isn't theirs to see.
+        const { users_applied, ...couponDetails } = coupon.toObject();
+
         return res.status(200).json({
-            coupon,
+            coupon: couponDetails,
             discountAmount,
             message: 'Coupon applied successfully',
         });
@@ -75,7 +104,11 @@ const applyCoupon = async (req, res) => {
 //Get coupen controller
 const getCoupens = async (req, res) => {
     try {
-        const coupens = await Coupon.find({});
+        // Only coupons that can still be used, without other customers' usage.
+        const coupens = await Coupon.find(
+            { expiration_date: notEndedFilter() },
+            { users_applied: 0 },
+        );
 
         res.status(200).json({
             sucess: true,
@@ -84,6 +117,10 @@ const getCoupens = async (req, res) => {
         });
     } catch (error) {
         console.error(error);
+        res.status(500).json({
+            sucess: false,
+            message: 'Failed to load coupons',
+        });
     }
 };
 

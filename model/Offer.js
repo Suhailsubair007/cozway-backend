@@ -28,6 +28,8 @@ const offerSchema = new mongoose.Schema(
             type: String,
             required: true,
         },
+        // Last moment the offer applies: the end of the chosen day in India
+        // (see utils/storeDate.js).
         end_date: {
             type: Date,
             required: true,
@@ -39,9 +41,9 @@ const offerSchema = new mongoose.Schema(
 // One offer per product or category. Leading with target_id also serves lookups that omit target_type.
 offerSchema.index({ target_id: 1, target_type: 1 }, { unique: true });
 
-// MongoDB deletes the offer once end_date passes. That bypasses the offer helpers, so products
-// keep a reference to the deleted offer (it populates as null) and don't fall back to a category offer.
-offerSchema.index({ end_date: 1 }, { expireAfterSeconds: 0 });
+// No TTL index on end_date: MongoDB would delete the offer without moving its
+// products to their fallback offer. jobs/offerExpiryJob.js removes ended
+// offers instead, and drops the TTL index older databases still have.
 
 const Offer = mongoose.model('Offer', offerSchema);
 
