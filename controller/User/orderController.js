@@ -3,6 +3,30 @@ const Cart = require('../../model/cart');
 const Product = require('../../model/Product');
 const Wallet = require('../../model/Wallet');
 const Coupon = require('../../model/coupun');
+const {
+    updateOrderItemIf,
+    hasPaidForItem,
+    getRefundAmount,
+    restockItem,
+    refundToWallet,
+} = require('../../Helper/orderHelpers');
+
+// req.user is the user's id, or their user document when the access token
+// was just refreshed (see middleware/userAuth.js).
+const isOrderOwner = (req, order) =>
+    String(req.user?._id ?? req.user) === String(order.userId);
+
+// Unlisted products, and products in an unlisted category, can't be ordered.
+const findOrderableProduct = async (productId) => {
+    const product = await Product.findById(productId).populate(
+        'category',
+        'is_active',
+    );
+    if (!product || !product.is_active || !product.category?.is_active) {
+        return null;
+    }
+    return product;
+};
 
 const getCheckoutCartItems = async (req, res) => {
     try {
@@ -78,12 +102,12 @@ const checkStockAvailability = async (req, res) => {
         const { order_items } = req.body;
 
         for (const item of order_items) {
-            const product = await Product.findById(item.productId._id);
+            const product = await findOrderableProduct(item.productId._id);
 
-            if (!product || !product.is_active) {
+            if (!product) {
                 return res.status(400).json({
                     success: false,
-                    message: `The product ${item.productId.name} has been blocked by the admin.`,
+                    message: `The product ${item.productId.name} is no longer available.`,
                 });
             }
 
@@ -132,22 +156,19 @@ const createOrder = async (req, res) => {
         const calculatedTotal = subtotal - discountAmount + shipping_fee;
 
         if (total_price_with_discount === 0) {
-            return (
-                res.status(200),
-                json({
-                    sucess: false,
-                    message: 'Cannot place the order',
-                })
-            );
+            return res.status(400).json({
+                success: false,
+                message: 'Cannot place the order',
+            });
         }
 
         for (const item of order_items) {
-            const product = await Product.findById(item.productId._id);
+            const product = await findOrderableProduct(item.productId._id);
 
-            if (!product || !product.is_active) {
+            if (!product) {
                 return res.status(400).json({
                     success: false,
-                    message: `The product ${item.productId.name} has been blocked by the admin.`,
+                    message: `The product ${item.productId.name} is no longer available.`,
                 });
             }
 
@@ -183,6 +204,15 @@ const createOrder = async (req, res) => {
             }
         }
 
+        // Wallet orders are paid from the wallet below; cash on delivery is
+        // paid when an item is delivered (see Admin/orderController.js).
+        // Only a RazorPay checkout says whether its payment went through.
+        const paymentStatus = {
+            Wallet: 'Paid',
+            'Cash on Delivery': 'Pending',
+            RazorPay: payment_status === 'Paid' ? 'Paid' : 'Failed',
+        }[payment_method];
+
         const products = order_items.map((item) => {
             const discountedPrice =
                 item.offerPrice -
@@ -209,11 +239,9 @@ const createOrder = async (req, res) => {
             total_amount: subtotal,
             shipping_address: address,
             payment_method: payment_method,
-            payment_status:
-                payment_method === 'Cash on Delivery' ? 'Pending' : 'Paid',
+            payment_status: paymentStatus,
             total_discount,
             coupon_discount,
-            payment_status: payment_status,
             total_price_with_discount,
             shipping_fee,
             coupon,
@@ -414,12 +442,9 @@ const getOrderById = async (req, res) => {
 
 const cancelOrder = async (req, res) => {
     try {
-        const { userId } = req.body;
         const { orderId, productId } = req.params;
-        const order = await Order.findById(orderId).populate(
-            'order_items.product',
-        );
-        if (!order) {
+        const order = await Order.findById(orderId);
+        if (!order || !isOrderOwner(req, order)) {
             return res.status(404).json({
                 success: false,
                 message: 'Order not found.',
@@ -442,10 +467,7 @@ const cancelOrder = async (req, res) => {
                 message: 'Order is already canceled.',
             });
         }
-        if (
-            orderItem.order_status === 'shipped' ||
-            orderItem.order_status === 'delivered'
-        ) {
+        if (orderItem.order_status !== 'pending') {
             return res.status(400).json({
                 success: false,
                 message: 'Cannot cancel shipped or delivered products',
@@ -459,59 +481,32 @@ const cancelOrder = async (req, res) => {
             });
         }
 
-        let refundAmount = orderItem.totalProductPrice;
-        if (order.coupon_discount > 0) {
-            const totalOrderValue = order.order_items.reduce(
-                (sum, item) => sum + item.totalProductPrice,
-                0,
-            );
-            const itemProportion =
-                orderItem.totalProductPrice / totalOrderValue;
-            const itemCouponDiscount = order.coupon_discount * itemProportion;
-            refundAmount -= itemCouponDiscount;
+        // Decided before the item changes: see hasPaidForItem.
+        const refundAmount = hasPaidForItem(order, orderItem)
+            ? getRefundAmount(order, orderItem)
+            : 0;
+
+        // Only cancel if nobody (e.g. the admin) changed the item or the
+        // payment status meanwhile, so the stock and refund go back once.
+        const cancelled = await updateOrderItemIf(
+            orderId,
+            productId,
+            { order_status: 'pending' },
+            { 'order_items.$.order_status': 'cancelled' },
+            { payment_status: order.payment_status },
+        );
+        if (!cancelled) {
+            return res.status(409).json({
+                success: false,
+                message:
+                    'This product was just updated. Refresh and try again.',
+            });
         }
 
-        const product = await Product.findById(orderItem.product);
-        if (product) {
-            const sizeIndex = product.sizes.findIndex(
-                (s) => s.size === orderItem.selectedSize,
-            );
-            if (sizeIndex !== -1) {
-                product.sizes[sizeIndex].stock += orderItem.quantity;
-                product.totalStock += orderItem.quantity;
-                await product.save();
-            }
+        await restockItem(orderItem);
+        if (refundAmount > 0) {
+            await refundToWallet(order, refundAmount);
         }
-
-        if (order.payment_status === 'Paid') {
-            if (
-                order.payment_method === 'Wallet' ||
-                order.payment_method === 'RazorPay'
-            ) {
-                let wallet = await Wallet.findOne({ user: userId });
-
-                if (!wallet) {
-                    wallet = new Wallet({
-                        user: userId,
-                        balance: 0,
-                        transactions: [],
-                    });
-                }
-                wallet.balance += refundAmount;
-                wallet?.transactions.push({
-                    order_id: order._id,
-                    transaction_date: new Date(),
-                    transaction_type: 'credit',
-                    transaction_status: 'completed',
-                    amount: refundAmount,
-                });
-
-                await wallet.save();
-            }
-        }
-
-        orderItem.order_status = 'cancelled';
-        await order.save();
 
         res.status(200).json({
             success: true,
@@ -535,7 +530,7 @@ const returnRequest = async (req, res) => {
 
         const order = await Order.findOne({ _id: orderId });
 
-        if (!order) {
+        if (!order || !isOrderOwner(req, order)) {
             return res.status(404).json({
                 sucess: false,
                 message: 'Order not found..',
@@ -560,14 +555,37 @@ const returnRequest = async (req, res) => {
             });
         }
 
-        product.return_request = {
+        if (product.order_status !== 'delivered') {
+            return res.status(400).json({
+                success: false,
+                message: 'Only delivered products can be returned.',
+            });
+        }
+
+        const returnDetails = {
             is_requested: true,
             reason: returnReason,
             comment: returnComments,
             is_approved: false,
             is_response_send: false,
         };
-        await order.save();
+        const requested = await updateOrderItemIf(
+            orderId,
+            productId,
+            {
+                order_status: 'delivered',
+                'return_request.is_requested': { $ne: true },
+            },
+            { 'order_items.$.return_request': returnDetails },
+        );
+        if (!requested) {
+            return res.status(409).json({
+                success: false,
+                message:
+                    'This product was just updated. Refresh and try again.',
+            });
+        }
+        product.return_request = returnDetails;
 
         res.status(200).json({
             success: true,
@@ -575,40 +593,88 @@ const returnRequest = async (req, res) => {
             order,
         });
     } catch (error) {
-        console.error('Error canceling order:', error);
+        console.error('Error requesting return:', error);
         res.status(500).json({
             success: false,
-            message: 'Failed to cancel order',
+            message: 'Failed to request the return',
             error: error.message,
         });
     }
 };
 
+// Called by the customer's browser after a retried RazorPay payment for an
+// order whose first payment failed went through.
 const failedPaymet = async (req, res) => {
     try {
         const { orderId, status } = req.body;
-        const order = await Order.findByIdAndUpdate(
-            orderId,
-            {
-                $set: {
-                    payment_status: status,
-                },
-            },
-            {
-                returnDocument: 'after',
-            },
+
+        // The only change allowed here is Failed -> Paid.
+        if (status !== 'Paid') {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid payment status',
+            });
+        }
+
+        const existing = await Order.findById(orderId);
+        // routes/userRoute.js doesn't run verifyUser for this route, so
+        // req.user may be missing; when it's there, the order must be theirs.
+        if (!existing || (req.user && !isOrderOwner(req, existing))) {
+            return res.status(404).json({
+                success: false,
+                message: 'Order not found',
+            });
+        }
+        // Atomic, so the refund below runs once even if this is called twice.
+        const order = await Order.findOneAndUpdate(
+            { _id: orderId, payment_status: 'Failed' },
+            { $set: { payment_status: 'Paid' } },
+            { returnDocument: 'after' },
         );
+        if (!order) {
+            const latest = await Order.findById(orderId);
+            if (latest?.payment_status === 'Paid') {
+                return res.status(200).json({
+                    success: true,
+                    message: 'Order is already paid',
+                    order: latest,
+                });
+            }
+            return res.status(400).json({
+                success: false,
+                message: 'This order has no failed payment to retry',
+            });
+        }
+
+        // The admin may have cancelled items while the payment had failed.
+        // Nothing was refunded then, but the customer has just paid the full
+        // order amount, so credit those items back to their wallet.
+        const cancelledItems = order.order_items.filter(
+            (item) => item.order_status === 'cancelled',
+        );
+        if (cancelledItems.length > 0) {
+            const refundAmount =
+                cancelledItems.length === order.order_items.length
+                    ? order.total_price_with_discount // nothing will ship
+                    : cancelledItems.reduce(
+                          (sum, item) => sum + getRefundAmount(order, item),
+                          0,
+                      );
+            if (refundAmount > 0) {
+                await refundToWallet(order, refundAmount);
+            }
+        }
 
         res.status(200).json({
-            sucess: true,
-            message: 'Orer status updated',
+            success: true,
+            message: 'Order payment updated',
             order,
         });
     } catch (error) {
-        console.error('Error canceling order:', error);
+        console.error('Error updating payment status:', error);
         res.status(500).json({
             success: false,
-            message: 'Failed to cancel order',
+            message: 'Failed to update the payment status',
             error: error.message,
         });
     }

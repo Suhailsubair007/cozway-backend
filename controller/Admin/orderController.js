@@ -1,6 +1,11 @@
 const Order = require('../../model/order');
-const Product = require('../../model/Product');
-const Wallet = require('../../model/Wallet');
+const {
+    updateOrderItemIf,
+    hasPaidForItem,
+    getRefundAmount,
+    restockItem,
+    refundToWallet,
+} = require('../../Helper/orderHelpers');
 
 // Which statuses an order item may move to from its current status.
 // Delivered, cancelled and returned are final here: a delivered item can
@@ -14,79 +19,20 @@ const ALLOWED_STATUS_CHANGES = {
     returned: [],
 };
 
-// Updates one order item, but only if it still matches `conditions`.
-// Returns false when another request changed the item first, so refunds
-// and restocking run at most once per change.
-const updateOrderItemIf = async (orderId, itemId, conditions, changes) => {
-    const result = await Order.updateOne(
-        {
-            _id: orderId,
-            order_items: { $elemMatch: { _id: itemId, ...conditions } },
-        },
-        { $set: changes },
-    );
-    return result.modifiedCount === 1;
-};
-
-// The item's price minus its share of the order's coupon discount.
-const getRefundAmount = (order, item) => {
-    let refundAmount = item.totalProductPrice;
-    if (order.coupon_discount > 0) {
-        const totalOrderValue = order.order_items.reduce(
-            (sum, orderItem) => sum + orderItem.totalProductPrice,
-            0,
-        );
-        const itemProportion = item.totalProductPrice / totalOrderValue;
-        refundAmount -= order.coupon_discount * itemProportion;
-    }
-    return refundAmount;
-};
-
-// Puts the item's quantity back into stock for its size.
-// item.product may be a populated product or just its id.
-const restockItem = async (item) => {
-    const productId = item.product?._id ?? item.product;
-    if (!productId) return;
-    await Product.updateOne(
-        { _id: productId, 'sizes.size': item.selectedSize },
-        { $inc: { 'sizes.$.stock': item.quantity, totalStock: item.quantity } },
-    );
-};
-
-// Credits the order's customer, creating their wallet if needed.
-const refundToWallet = async (order, amount) => {
-    let wallet = await Wallet.findOne({ user: order.userId });
-    if (!wallet) {
-        wallet = new Wallet({
-            user: order.userId,
-            balance: 0,
-            transactions: [],
-        });
-    }
-    wallet.balance += amount;
-    wallet.transactions.push({
-        order_id: order._id,
-        transaction_date: new Date(),
-        transaction_type: 'credit',
-        transaction_status: 'completed',
-        amount,
-    });
-    await wallet.save();
-};
-
-const isPrepaid = (order) =>
-    order.payment_method === 'Wallet' || order.payment_method === 'RazorPay';
-
 // GET --Get all orders for display in the table in admin side....
 const getAllOrders = async (req, res) => {
     try {
-        const page = parseInt(req.query.page);
-        const limit = parseInt(req.query.limit);
+        // Missing, zero or negative values fall back to page 1 / 10 per page.
+        const page = Math.max(parseInt(req.query.page) || 1, 1);
+        const limit = Math.min(
+            Math.max(parseInt(req.query.limit) || 10, 1),
+            100,
+        );
         const skip = (page - 1) * limit;
         const totalOrders = await Order.countDocuments({});
         const totalPages = Math.ceil(totalOrders / limit);
         const orders = await Order.find({})
-            .populate('userId')
+            .populate('userId', 'name email')
             .sort({
                 placed_at: -1,
             })
@@ -126,6 +72,15 @@ const updateOrderStatus = async (req, res) => {
             return res.status(400).json({ error: 'Invalid order status' });
         }
 
+        // The stock was taken when the order was placed, but an unpaid order
+        // mustn't ship. Cancelling frees the stock; if the customer pays later
+        // anyway, failedPaymet refunds the cancelled items to their wallet.
+        if (order.payment_status === 'Failed' && newStatus !== 'cancelled') {
+            return res.status(400).json({
+                error: 'The payment for this order failed, so its items can only be cancelled',
+            });
+        }
+
         const currentStatus = item.order_status;
         if (
             !(ALLOWED_STATUS_CHANGES[currentStatus] || []).includes(newStatus)
@@ -135,20 +90,31 @@ const updateOrderStatus = async (req, res) => {
             });
         }
 
-        const isPaidCancellation =
-            order.payment_status === 'Paid' && newStatus === 'cancelled';
+        const isCancellation = newStatus === 'cancelled';
+        // Decided before the item changes: see hasPaidForItem.
+        const refundAmount =
+            isCancellation && hasPaidForItem(order, item)
+                ? getRefundAmount(order, item)
+                : 0;
 
-        if (isPaidCancellation && !item.product?.sizes) {
-            return res.status(404).json({
-                error: 'Associated product not found for stock update',
-            });
+        const changes = { 'order_items.$.order_status': newStatus };
+        // Cash on delivery is collected when an item is delivered.
+        const collectsCash =
+            newStatus === 'delivered' &&
+            order.payment_method === 'Cash on Delivery' &&
+            order.payment_status !== 'Paid';
+        if (collectsCash) {
+            changes.payment_status = 'Paid';
         }
 
+        // Also require the payment status we decided the refund on, in case
+        // the customer's payment retry changed it in the meantime.
         const updated = await updateOrderItemIf(
             orderId,
             itemId,
             { order_status: currentStatus },
-            { 'order_items.$.order_status': newStatus },
+            changes,
+            { payment_status: order.payment_status },
         );
         if (!updated) {
             return res.status(409).json({
@@ -156,11 +122,14 @@ const updateOrderStatus = async (req, res) => {
             });
         }
         item.order_status = newStatus;
+        if (collectsCash) {
+            order.payment_status = 'Paid';
+        }
 
-        if (isPaidCancellation) {
+        if (isCancellation) {
             await restockItem(item);
-            if (isPrepaid(order)) {
-                await refundToWallet(order, getRefundAmount(order, item));
+            if (refundAmount > 0) {
+                await refundToWallet(order, refundAmount);
             }
         }
 
@@ -260,6 +229,12 @@ const responseToReturnRequest = async (req, res) => {
             });
         }
 
+        // Decided before the item changes: see hasPaidForItem.
+        const refundAmount =
+            isApproved && hasPaidForItem(order, item)
+                ? getRefundAmount(order, item)
+                : 0;
+
         const newStatus = isApproved ? 'returned' : 'delivered';
         const updated = await updateOrderItemIf(
             orderId,
@@ -287,8 +262,8 @@ const responseToReturnRequest = async (req, res) => {
 
         if (isApproved) {
             await restockItem(item);
-            if (isPrepaid(order)) {
-                await refundToWallet(order, getRefundAmount(order, item));
+            if (refundAmount > 0) {
+                await refundToWallet(order, refundAmount);
             }
         }
 
