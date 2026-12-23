@@ -3,37 +3,6 @@ const Admin = require('../../model/Admin');
 const { genarateAccesTocken } = require('../../utils/genarateAccesTocken');
 const { genarateRefreshTocken } = require('../../utils/genarateRefreshTocken');
 
-const securePassword = async (password) => {
-    try {
-        return await bcrypt.hash(password, 10);
-    } catch (error) {
-        console.error(error);
-    }
-};
-
-//controller for register Admin..
-const registerAdmin = async (req, res) => {
-    const { name, email, password } = req.body;
-    try {
-        const hashedPassword = await securePassword(password);
-
-        const newAdmin = new Admin({
-            name,
-            email,
-            password: hashedPassword,
-        });
-
-        await newAdmin.save();
-        res.status(201).json({
-            message: 'User registered successfully',
-            user: { email, name },
-        });
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ message: 'Server error' });
-    }
-};
-
 // Admin login controller...
 const AdminLogin = async (req, res) => {
     try {
@@ -77,7 +46,6 @@ const AdminLogout = (req, res) => {
 };
 
 module.exports = {
-    registerAdmin,
     AdminLogin,
     AdminLogout,
 };

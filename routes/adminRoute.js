@@ -13,8 +13,8 @@ const bannerController = require('../controller/Admin/bannerController');
 //MIddleware for admin authorization...
 const verifyAdmin = require('../middleware/adminAuth');
 
-//Admin login and Signup route..
-router.post('/signup', adminController.registerAdmin);
+//Admin login and logout routes..
+// (Admin accounts are created from the CLI: npm run create-admin)
 router.post('/login', adminController.AdminLogin);
 router.post('/logout', adminController.AdminLogout);
 
