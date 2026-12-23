@@ -5,6 +5,7 @@ const WishlistSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User',
         required: true,
+        unique: true,
     },
     items: [
         {
@@ -17,16 +18,10 @@ const WishlistSchema = new mongoose.Schema({
                 type: Date,
                 default: Date.now,
             },
-
-        }
+        },
     ],
-})
-
-
-
-
-
+}, { timestamps: true });
 
 const Wishlist = mongoose.model('Wishlist', WishlistSchema);
 
-module.exports = Wishlist
+module.exports = Wishlist;

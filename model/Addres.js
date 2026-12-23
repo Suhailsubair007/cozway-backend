@@ -6,8 +6,9 @@ const addressSchema = new mongoose.Schema({
         required: true,
     },
     phone: {
-        type: Number,
+        type: String,
         required: true,
+        match: [/^\d{10}$/, 'Phone number must be 10 digits'],
     },
     address: {
         type: String,
@@ -25,23 +26,22 @@ const addressSchema = new mongoose.Schema({
         type: String,
         required: true,
     },
-    state: {
-        type: String,
-        required: true,
-    },
     alternatePhone: {
-        type: Number,
+        type: String,
+        match: [/^\d{10}$/, 'Alternate phone number must be 10 digits'],
     },
     landmark: {
         type: String,
-
-    }, pincode: {
-        type: Number,
+    },
+    pincode: {
+        type: String,
+        match: [/^\d{6}$/, 'Pincode must be 6 digits'],
     },
     user: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User',
         required: true,
+        index: true,
     },
 }, { timestamps: true });
 

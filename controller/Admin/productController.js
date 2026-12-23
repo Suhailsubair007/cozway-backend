@@ -97,7 +97,7 @@ const updateProductStatus = async (req, res) => {
         const updateStatus = await Product.findByIdAndUpdate(
             id,
             { is_active },
-            { new: true }
+            { returnDocument: 'after' }
         );
 
         if (!updateStatus) {

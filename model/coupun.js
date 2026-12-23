@@ -20,6 +20,13 @@ const couponSchema = new mongoose.Schema({
         type: Number,
         required: true,
         min: [0, "Discount value cannot be negative"],
+        validate: {
+            // `this` is the coupon on save(). In update queries it isn't, and the check is skipped.
+            validator: function (value) {
+                return !(this && this.discount_type === "percentage") || value <= 100;
+            },
+            message: "A percentage discount cannot be more than 100",
+        },
     },
     min_purchase_amount: {
         type: Number,

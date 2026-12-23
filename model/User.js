@@ -1,11 +1,11 @@
+const crypto = require("crypto");
 const mongoose = require("mongoose");
-
 
 function generateReferralCode(length = 12) {
     const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
     let referralCode = '';
     for (let i = 0; i < length; i++) {
-        referralCode += characters.charAt(Math.floor(Math.random() * characters.length));
+        referralCode += characters[crypto.randomInt(characters.length)];
     }
     return referralCode;
 }
@@ -18,22 +18,23 @@ const userSchema = new mongoose.Schema({
     email: {
         type: String,
         required: true,
+        unique: true,
+        lowercase: true,
+        trim: true,
     },
     phone: {
-        type: Number,
-        required: false,
+        type: String,
+        match: [/^\d{10}$/, 'Phone number must be 10 digits'],
     },
     password: {
         type: String,
-        required: false,
     },
     is_blocked: {
         type: Boolean,
-        default: false
+        default: false,
     },
     googleId: {
         type: String,
-        required: false,
     },
     hasSeen: {
         type: Boolean,
@@ -45,11 +46,10 @@ const userSchema = new mongoose.Schema({
     },
 }, { timestamps: true });
 
-userSchema.pre('save', function (next) {
+userSchema.pre('save', function () {
     if (this.isNew && !this.referralCode) {
         this.referralCode = generateReferralCode();
     }
-    next();
 });
 
 module.exports = mongoose.model("User", userSchema);

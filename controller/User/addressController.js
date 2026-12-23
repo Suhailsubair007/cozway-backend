@@ -152,7 +152,7 @@ const updateUserAddress = async (req, res) => {
         const updatedAddress = await Address.findByIdAndUpdate(
             id,
             { $set: updateFields },
-            { new: true } 
+            { returnDocument: 'after' } 
         );
 
         if (!updatedAddress) {

@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 
 const orderSchema = new mongoose.Schema({
@@ -23,7 +24,7 @@ const orderSchema = new mongoose.Schema({
             },
             quantity: {
                 type: Number,
-                required: true
+                required: true,
             },
             price: {
                 type: Number,
@@ -59,7 +60,6 @@ const orderSchema = new mongoose.Schema({
                     default: false,
                 },
             },
-
         },
     ],
     total_amount: {
@@ -67,12 +67,17 @@ const orderSchema = new mongoose.Schema({
         required: true,
         min: [0, "Total amount cannot be negative"],
     },
+    // A copy of the address at the time of ordering, so later edits to the saved address don't change it.
     shipping_address: {
+        name: String,
+        phone: String,
+        alternatePhone: String,
         address: String,
+        landmark: String,
+        city: String,
         district: String,
         state: String,
-        phone: Number,
-        pincode: Number,
+        pincode: String,
     },
     payment_method: {
         type: String,
@@ -83,12 +88,16 @@ const orderSchema = new mongoose.Schema({
             "RazorPay",
         ],
     },
-
     payment_status: {
         type: String,
         required: true,
         enum: ["Pending", "Paid", "Failed", "Refunded"],
         default: "Pending",
+    },
+    // Code of the coupon applied to this order, if any.
+    coupon: {
+        type: String,
+        default: null,
     },
     total_discount: {
         type: Number,
@@ -101,6 +110,7 @@ const orderSchema = new mongoose.Schema({
     total_price_with_discount: {
         type: Number,
         required: true,
+        min: [0, "Total price cannot be negative"],
     },
     shipping_fee: {
         type: Number,
@@ -122,17 +132,18 @@ const orderSchema = new mongoose.Schema({
     },
 }, { timestamps: true });
 
+// A user's order history, newest first.
+orderSchema.index({ userId: 1, placed_at: -1 });
+// Admin order list, sales report date ranges and dashboard totals.
+orderSchema.index({ placed_at: -1 });
 
-//To genarate a random unique order id for each ordersss.....
-
-orderSchema.pre('save', function (next) {
+// Order number: COZ + timestamp + 6 random digits, so two orders in the same millisecond don't collide.
+orderSchema.pre('save', function () {
     if (!this.order_id) {
-        const uniqueId = `COZ${Date.now()}${Math.floor(Math.random() * 1000)}`;
-        this.order_id = uniqueId;
+        const random = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+        this.order_id = `COZ${Date.now()}${random}`;
     }
-    next();
 });
-
 
 const Order = mongoose.model('Order', orderSchema);
 
