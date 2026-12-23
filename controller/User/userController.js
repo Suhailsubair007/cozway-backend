@@ -1,5 +1,6 @@
 const User = require('../../model/User');
 const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
 const otpGenarator = require('otp-generator');
 const OTP = require('../../model/otpModel');
 const { OAuth2Client } = require('google-auth-library');
@@ -14,7 +15,20 @@ const verifyGoogleToken = async (credential) => {
         idToken: credential,
         audience: process.env.GOOGLE_CLIENT_ID,
     });
-    return ticket.getPayload();
+    const payload = ticket.getPayload();
+    // Only trust an email address Google has verified.
+    if (!payload.email_verified) throw new Error('Google email is not verified');
+    return payload;
+};
+
+// Proof that the customer verified the emailed reset code: set by
+// verifyResetOTP, required by resetPassword, valid for 10 minutes.
+const RESET_COOKIE = 'userResetToken';
+const RESET_MAX_AGE = 10 * 60 * 1000;
+const resetCookieOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV !== 'development',
+    sameSite: 'strict',
 };
 
 const securePassword = async (password) => {
@@ -209,6 +223,12 @@ const googleSignIn = async (req, res) => {
         } = await verifyGoogleToken(req.body.credential);
 
         let user = await User.findOne({ email });
+        if (user?.is_blocked) {
+            return res.status(403).json({
+                success: false,
+                message: 'User is blocked. Please contact support.',
+            });
+        }
         if (!user) {
             user = new User({
                 name,
@@ -293,6 +313,15 @@ const verifyResetOTP = async (req, res) => {
         }
 
         await OTP.deleteOne({ email, otp });
+        const resetToken = jwt.sign(
+            { resetEmail: validOtp.email },
+            process.env.ACCESS_TOKEN_SECRET,
+            { expiresIn: RESET_MAX_AGE / 1000 },
+        );
+        res.cookie(RESET_COOKIE, resetToken, {
+            ...resetCookieOptions,
+            maxAge: RESET_MAX_AGE,
+        });
         res.status(200).json({
             success: true,
             message: 'OTP verified successfully',
@@ -306,7 +335,26 @@ const verifyResetOTP = async (req, res) => {
 // update the password...
 const resetPassword = async (req, res) => {
     try {
-        const { email, newPassword } = req.body;
+        const { newPassword } = req.body;
+
+        // The email comes from the reset cookie, never from the request body,
+        // so only someone who verified the emailed code can reset.
+        let email;
+        try {
+            ({ resetEmail: email } = jwt.verify(
+                req.cookies[RESET_COOKIE],
+                process.env.ACCESS_TOKEN_SECRET,
+            ));
+        } catch {
+            email = null;
+        }
+        if (!email || !newPassword) {
+            return res.status(401).json({
+                success: false,
+                message: 'Your reset session has expired. Please start again.',
+            });
+        }
+
         const user = await User.findOne({ email });
 
         if (!user) {
@@ -318,6 +366,7 @@ const resetPassword = async (req, res) => {
         user.password = hashedPassword;
 
         await user.save();
+        res.clearCookie(RESET_COOKIE, resetCookieOptions);
         res.status(200).json({
             success: true,
             message: 'Password reset successfully',

@@ -1,4 +1,3 @@
-const { IdentityPoolClient } = require('google-auth-library');
 const Address = require('../../model/Addres');
 
 //POST-adding new address in the profile page for a purticulasr user
@@ -96,7 +95,11 @@ const deleteUserAddress = async (req, res) => {
             return res.status(400).json({ message: 'Address ID is required' });
         }
 
-        const deletedAddress = await Address.findByIdAndDelete(addressId);
+        // Only the logged-in customer's own addresses (req.user, set by verifyUser).
+        const deletedAddress = await Address.findOneAndDelete({
+            _id: addressId,
+            user: req.user,
+        });
 
         if (!deletedAddress) {
             return res.status(404).json({ message: 'Address not found' });
@@ -119,11 +122,11 @@ const getAddressById = async (req, res) => {
     try {
         const { id } = req.params;
 
-        if (!IdentityPoolClient) {
+        if (!id) {
             return res.status(400).json({ message: 'Address ID is required' });
         }
 
-        const address = await Address.findById(id);
+        const address = await Address.findOne({ _id: id, user: req.user });
 
         if (!address) {
             return res.status(404).json({ message: 'Address not found' });
@@ -172,8 +175,8 @@ const updateUserAddress = async (req, res) => {
         if (alternatePhone) updateFields.alternatePhone = alternatePhone;
         if (landmark) updateFields.landmark = landmark;
 
-        const updatedAddress = await Address.findByIdAndUpdate(
-            id,
+        const updatedAddress = await Address.findOneAndUpdate(
+            { _id: id, user: req.user },
             { $set: updateFields },
             { returnDocument: 'after' },
         );

@@ -77,10 +77,11 @@ const getUserData = async (req, res) => {
 };
 
 const changePassword = async (req, res) => {
-    const { email, currentPassword, newPassword } = req.body;
+    const { currentPassword, newPassword } = req.body;
 
     try {
-        const user = await User.findOne({ email });
+        // The logged-in customer (verifyUser), not an email from the request.
+        const user = await User.findById(req.user);
 
         if (!user) {
             return res.status(404).json({

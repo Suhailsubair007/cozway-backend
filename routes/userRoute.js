@@ -16,8 +16,10 @@ const bannerController = require('../controller/User/bannerController');
 const offerController = require('../controller/User/offerController');
 
 //Middleware for the Authorisation...
+// verifyUser: logged in, account not blocked; sets req.user to the customer's id.
+// ownUser: the user id the request names (URL, query or body) must be req.user.
 const verifyUser = require('../middleware/userAuth');
-const checkUserBlocked = require('../middleware/CheckUserBlocked');
+const ownUser = require('../middleware/ownUser');
 
 //LOGIN AND SIGNUP ROUTES
 router.post('/login', userController.login);
@@ -31,27 +33,36 @@ router.post('/contact', contactController.sendContactMessage);
 //REFERAL OFFER ROUTES...
 router.get('/refferalCode', verifyUser, offerController.getReferralCode);
 router.post('/refferal', verifyUser, offerController.applyReferralCode);
-router.get('/seen/:userId', offerController.getHasSeen);
+router.get(
+    '/seen/:userId',
+    verifyUser,
+    ownUser('params', 'userId'),
+    offerController.getHasSeen,
+);
 router.post('/skip', verifyUser, offerController.skipRefferalOffer);
 
 //PROFILE BASRED ROUTES
 router.patch(
     '/profile/:id',
     verifyUser,
-    checkUserBlocked,
+    ownUser('params', 'id'),
     profileController.updateProfile,
 );
-router.get('/user/:id', verifyUser, profileController.getUserData);
+router.get(
+    '/user/:id',
+    verifyUser,
+    ownUser('params', 'id'),
+    profileController.getUserData,
+);
 router.post(
     '/update_password',
     verifyUser,
-    checkUserBlocked,
     profileController.changePassword,
 );
 router.post(
     '/invoice',
     verifyUser,
-    checkUserBlocked,
+    ownUser('body', 'userId'),
     profileController.OrderInvoice,
 );
 
@@ -81,54 +92,93 @@ router.get(
 );
 
 //ADDRESS ADD,DELETE,UPDATE,GET ROUTES...
-router.post('/addresses', verifyUser, checkUserBlocked, address.userAddAddress);
-router.get('/addresses/:userId', verifyUser, address.getUserAddresses);
+router.post(
+    '/addresses',
+    verifyUser,
+    ownUser('body', 'user'),
+    address.userAddAddress,
+);
+router.get(
+    '/addresses/:userId',
+    verifyUser,
+    ownUser('params', 'userId'),
+    address.getUserAddresses,
+);
 router.delete(
     '/address/:addressId',
     verifyUser,
-    checkUserBlocked,
     address.deleteUserAddress,
 );
 router.get('/address/:id', verifyUser, address.getAddressById);
 router.patch(
     '/addresses/:id',
     verifyUser,
-    checkUserBlocked,
     address.updateUserAddress,
 );
 
 //CART RELATED ROUTES
-router.post('/add-to-cart', verifyUser, cartController.addToCart);
-router.get('/get-cart-details', verifyUser, cartController.getCartDetails);
-router.get('/cart/:userId', verifyUser, cartController.getAllCartItems);
+router.post(
+    '/add-to-cart',
+    verifyUser,
+    ownUser('body', 'userId'),
+    cartController.addToCart,
+);
+router.get(
+    '/get-cart-details',
+    verifyUser,
+    ownUser('query', 'userId'),
+    cartController.getCartDetails,
+);
+router.get(
+    '/cart/:userId',
+    verifyUser,
+    ownUser('params', 'userId'),
+    cartController.getAllCartItems,
+);
 router.get(
     '/cartLength/:id',
     verifyUser,
+    ownUser('params', 'id'),
     cartController.getUserCartProductCount,
 );
-router.delete('/delete/:id/:pr_id', verifyUser, cartController.deleteItem);
+router.delete(
+    '/delete/:id/:pr_id',
+    verifyUser,
+    ownUser('params', 'id'),
+    cartController.deleteItem,
+);
 router.patch(
     '/quantity/add/:userId/:itemId',
     verifyUser,
-    checkUserBlocked,
+    ownUser('params', 'userId'),
     cartController.incrementCartItemQuantity,
 );
 router.patch(
     '/quantity/min/:userId/:itemId',
     verifyUser,
-    checkUserBlocked,
+    ownUser('params', 'userId'),
     cartController.decrementCartItemQuantity,
 );
 
 //ORDER RELATED ROUTES
-router.get('/items/:userId', verifyUser, orderController.getCheckoutCartItems);
+router.get(
+    '/items/:userId',
+    verifyUser,
+    ownUser('params', 'userId'),
+    orderController.getCheckoutCartItems,
+);
 router.post(
     '/order',
     verifyUser,
-    checkUserBlocked,
+    ownUser('body', 'userId'),
     orderController.createOrder,
 );
-router.get('/orders/:userId', verifyUser, orderController.getUserOrders);
+router.get(
+    '/orders/:userId',
+    verifyUser,
+    ownUser('params', 'userId'),
+    orderController.getUserOrders,
+);
 router.get('/order/:orderId', verifyUser, orderController.getOrderById);
 router.patch(
     '/order/:orderId/cancel/:productId',
@@ -140,11 +190,10 @@ router.post(
     verifyUser,
     orderController.returnRequest,
 );
-router.post('/order/retry', orderController.failedPaymet);
+router.post('/order/retry', verifyUser, orderController.failedPaymet);
 router.post(
     '/check-stock',
     verifyUser,
-    checkUserBlocked,
     orderController.checkStockAvailability,
 );
 
@@ -152,30 +201,53 @@ router.post(
 router.post(
     '/wishlist/add',
     verifyUser,
-    checkUserBlocked,
+    ownUser('body', 'userId'),
     wishlistController.AddItemToWishlist,
 );
 router.post(
     '/wishlist/remove',
     verifyUser,
+    ownUser('body', 'userId'),
     wishlistController.removeItemFromWishlist,
 );
 router.get(
     '/wishlist/:userId',
     verifyUser,
+    ownUser('params', 'userId'),
     wishlistController.getAllWishlistItems,
 );
-router.get('/inwishlist', verifyUser, wishlistController.isInWishlist);
-router.post('/movetocart', verifyUser, wishlistController.moveToCart);
+router.get(
+    '/inwishlist',
+    verifyUser,
+    ownUser('query', 'userId'),
+    wishlistController.isInWishlist,
+);
+router.post(
+    '/movetocart',
+    verifyUser,
+    ownUser('body', 'userId'),
+    wishlistController.moveToCart,
+);
 router.get(
     '/wishlist/length/:id',
     verifyUser,
+    ownUser('params', 'id'),
     wishlistController.getWishlishProductCount,
 );
 
 //WALLET RELATED ROUTES
-router.post('/wallet', verifyUser, walletController.addAmountToWallet);
-router.get('/wallet', verifyUser, walletController.getUserWallet);
+router.post(
+    '/wallet',
+    verifyUser,
+    ownUser('body', 'userId'),
+    walletController.addAmountToWallet,
+);
+router.get(
+    '/wallet',
+    verifyUser,
+    ownUser('query', 'userId'),
+    walletController.getUserWallet,
+);
 
 //COUPEN RELATED ROUTES
 router.post('/coupon/apply', verifyUser, couponController.applyCoupon);

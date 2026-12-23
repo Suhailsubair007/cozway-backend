@@ -1,9 +1,8 @@
 const Coupon = require('../../model/coupun');
 const { hasEnded, notEndedFilter } = require('../../utils/storeDate');
 
-// The signed-in user's id. verifyUser sets req.user to the id from the access
-// token, or to the user document after a token refresh.
-const currentUserId = (req) => String(req.user?._id ?? req.user ?? '');
+// The signed-in user's id, as set by verifyUser (middleware/userAuth.js).
+const currentUserId = (req) => req.user;
 
 //POST - Apply coupen controller
 const applyCoupon = async (req, res) => {

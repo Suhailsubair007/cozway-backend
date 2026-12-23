@@ -11,10 +11,8 @@ const {
     refundToWallet,
 } = require('../../Helper/orderHelpers');
 
-// req.user is the user's id, or their user document when the access token
-// was just refreshed (see middleware/userAuth.js).
-const isOrderOwner = (req, order) =>
-    String(req.user?._id ?? req.user) === String(order.userId);
+// req.user is the logged-in customer's id (middleware/userAuth.js).
+const isOrderOwner = (req, order) => req.user === String(order.userId);
 
 // Unlisted products, and products in an unlisted category, can't be ordered.
 const findOrderableProduct = async (productId) => {
@@ -420,7 +418,7 @@ const getOrderById = async (req, res) => {
             ],
         });
 
-        if (!order) {
+        if (!order || !isOrderOwner(req, order)) {
             return res
                 .status(404)
                 .json({ success: false, message: 'Order not found' });
@@ -617,9 +615,7 @@ const failedPaymet = async (req, res) => {
         }
 
         const existing = await Order.findById(orderId);
-        // routes/userRoute.js doesn't run verifyUser for this route, so
-        // req.user may be missing; when it's there, the order must be theirs.
-        if (!existing || (req.user && !isOrderOwner(req, existing))) {
+        if (!existing || !isOrderOwner(req, existing)) {
             return res.status(404).json({
                 success: false,
                 message: 'Order not found',
