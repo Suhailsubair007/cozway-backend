@@ -59,7 +59,7 @@ router.patch(
     verifyAdmin,
     userController.updateCoustomerStatus,
 );
-router.get('/data', userController.getOrderStatistics);
+router.get('/data', verifyAdmin, userController.getOrderStatistics);
 
 //ORDER related routes..
 router.get('/orders', verifyAdmin, orderController.getAllOrders);
@@ -71,6 +71,7 @@ router.patch(
 router.get('/order/:orderId', verifyAdmin, orderController.getOrderById);
 router.post(
     '/orders/:orderId/return-response',
+    verifyAdmin,
     orderController.responseToReturnRequest,
 );
 
@@ -104,7 +105,7 @@ router.get(
     verifyAdmin,
     salesController.download_sales_report_xl,
 );
-router.get('/topselling', salesController.getTopSelling);
+router.get('/topselling', verifyAdmin, salesController.getTopSelling);
 
 //BANNER Related routes
 router.post('/banner', verifyAdmin, bannerController.addBanner);

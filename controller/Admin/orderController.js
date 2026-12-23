@@ -2,6 +2,81 @@ const Order = require('../../model/order');
 const Product = require('../../model/Product');
 const Wallet = require('../../model/Wallet');
 
+// Which statuses an order item may move to from its current status.
+// Delivered, cancelled and returned are final here: a delivered item can
+// only become "returned" through the return request flow below.
+// Keep in sync with allowedNextStatuses in the frontend's AdminOrderDetail.jsx.
+const ALLOWED_STATUS_CHANGES = {
+    pending: ['shipped', 'delivered', 'cancelled'],
+    shipped: ['delivered', 'cancelled'],
+    delivered: [],
+    cancelled: [],
+    returned: [],
+};
+
+// Updates one order item, but only if it still matches `conditions`.
+// Returns false when another request changed the item first, so refunds
+// and restocking run at most once per change.
+const updateOrderItemIf = async (orderId, itemId, conditions, changes) => {
+    const result = await Order.updateOne(
+        {
+            _id: orderId,
+            order_items: { $elemMatch: { _id: itemId, ...conditions } },
+        },
+        { $set: changes },
+    );
+    return result.modifiedCount === 1;
+};
+
+// The item's price minus its share of the order's coupon discount.
+const getRefundAmount = (order, item) => {
+    let refundAmount = item.totalProductPrice;
+    if (order.coupon_discount > 0) {
+        const totalOrderValue = order.order_items.reduce(
+            (sum, orderItem) => sum + orderItem.totalProductPrice,
+            0,
+        );
+        const itemProportion = item.totalProductPrice / totalOrderValue;
+        refundAmount -= order.coupon_discount * itemProportion;
+    }
+    return refundAmount;
+};
+
+// Puts the item's quantity back into stock for its size.
+// item.product may be a populated product or just its id.
+const restockItem = async (item) => {
+    const productId = item.product?._id ?? item.product;
+    if (!productId) return;
+    await Product.updateOne(
+        { _id: productId, 'sizes.size': item.selectedSize },
+        { $inc: { 'sizes.$.stock': item.quantity, totalStock: item.quantity } },
+    );
+};
+
+// Credits the order's customer, creating their wallet if needed.
+const refundToWallet = async (order, amount) => {
+    let wallet = await Wallet.findOne({ user: order.userId });
+    if (!wallet) {
+        wallet = new Wallet({
+            user: order.userId,
+            balance: 0,
+            transactions: [],
+        });
+    }
+    wallet.balance += amount;
+    wallet.transactions.push({
+        order_id: order._id,
+        transaction_date: new Date(),
+        transaction_type: 'credit',
+        transaction_status: 'completed',
+        amount,
+    });
+    await wallet.save();
+};
+
+const isPrepaid = (order) =>
+    order.payment_method === 'Wallet' || order.payment_method === 'RazorPay';
+
 // GET --Get all orders for display in the table in admin side....
 const getAllOrders = async (req, res) => {
     try {
@@ -37,20 +112,13 @@ const updateOrderStatus = async (req, res) => {
             return res.status(404).json({ error: 'Order not found' });
         }
 
-        const product = order.order_items.find(
-            (item) => item._id.toString() === itemId,
+        const item = order.order_items.find(
+            (orderItem) => orderItem._id.toString() === itemId,
         );
-
-        if (!product) {
+        if (!item) {
             return res
                 .status(404)
                 .json({ error: 'Product not found in order' });
-        }
-
-        if (product.order_status === 'cancelled') {
-            return res
-                .status(400)
-                .json({ error: 'Cannot modify a cancelled order' });
         }
 
         const validStatuses = ['pending', 'shipped', 'delivered', 'cancelled'];
@@ -58,62 +126,43 @@ const updateOrderStatus = async (req, res) => {
             return res.status(400).json({ error: 'Invalid order status' });
         }
 
-        if (order.payment_status === 'Paid' && newStatus === 'cancelled') {
-            let refundAmount = product.totalProductPrice;
-
-            if (order.coupon_discount > 0) {
-                const totalOrderValue = order.order_items.reduce(
-                    (sum, item) => sum + item.totalProductPrice,
-                    0,
-                );
-                const itemProportion =
-                    product.totalProductPrice / totalOrderValue;
-                const itemCouponDiscount =
-                    order.coupon_discount * itemProportion;
-                refundAmount -= itemCouponDiscount;
-            }
-
-            if (product.product && product.product.sizes) {
-                const sizeIndex = product.product.sizes.findIndex(
-                    (s) => s.size === product.selectedSize,
-                );
-                if (sizeIndex !== -1) {
-                    product.product.sizes[sizeIndex].stock += product.quantity;
-                    product.product.totalStock += product.quantity;
-                    await product.product.save();
-                }
-            } else {
-                return res.status(404).json({
-                    error: 'Associated product not found for stock update',
-                });
-            }
-
-            if (
-                order.payment_method === 'Wallet' ||
-                order.payment_method === 'RazorPay'
-            ) {
-                let wallet = await Wallet.findOne({ user: order.userId });
-                if (!wallet) {
-                    wallet = new Wallet({
-                        user: order.userId,
-                        balance: 0,
-                        transactions: [],
-                    });
-                }
-                wallet.balance += refundAmount;
-                wallet.transactions.push({
-                    order_id: order._id,
-                    transaction_date: new Date(),
-                    transaction_type: 'credit',
-                    transaction_status: 'completed',
-                    amount: refundAmount,
-                });
-                await wallet.save();
-            }
+        const currentStatus = item.order_status;
+        if (
+            !(ALLOWED_STATUS_CHANGES[currentStatus] || []).includes(newStatus)
+        ) {
+            return res.status(400).json({
+                error: `Cannot change an item from ${currentStatus} to ${newStatus}`,
+            });
         }
 
-        product.order_status = newStatus;
-        await order.save();
+        const isPaidCancellation =
+            order.payment_status === 'Paid' && newStatus === 'cancelled';
+
+        if (isPaidCancellation && !item.product?.sizes) {
+            return res.status(404).json({
+                error: 'Associated product not found for stock update',
+            });
+        }
+
+        const updated = await updateOrderItemIf(
+            orderId,
+            itemId,
+            { order_status: currentStatus },
+            { 'order_items.$.order_status': newStatus },
+        );
+        if (!updated) {
+            return res.status(409).json({
+                error: 'This item was just updated by someone else. Refresh and try again.',
+            });
+        }
+        item.order_status = newStatus;
+
+        if (isPaidCancellation) {
+            await restockItem(item);
+            if (isPrepaid(order)) {
+                await refundToWallet(order, getRefundAmount(order, item));
+            }
+        }
 
         res.status(200).json({
             message: 'Order status updated successfully',
@@ -167,8 +216,14 @@ const responseToReturnRequest = async (req, res) => {
         const { orderId } = req.params;
         const { itemId, isApproved } = req.body;
 
-        const order = await Order.findById(orderId);
+        if (typeof isApproved !== 'boolean') {
+            return res.status(400).json({
+                success: false,
+                message: 'isApproved must be true or false',
+            });
+        }
 
+        const order = await Order.findById(orderId);
         if (!order) {
             return res.status(404).json({
                 success: false,
@@ -176,87 +231,64 @@ const responseToReturnRequest = async (req, res) => {
             });
         }
 
-        const orderItem = order.order_items.find(
-            (item) => item._id.toString() === itemId,
+        const item = order.order_items.find(
+            (orderItem) => orderItem._id.toString() === itemId,
         );
-
-        if (!orderItem) {
+        if (!item) {
             return res.status(404).json({
                 success: false,
                 message: 'Order item not found',
             });
         }
 
-        if (!orderItem.return_request.is_requested) {
+        if (!item.return_request.is_requested) {
             return res.status(400).json({
                 success: false,
                 message: 'No return request for this item',
             });
         }
-
-        orderItem.return_request.is_approved = isApproved;
-        orderItem.return_request.is_response_send = true;
-
-        if (isApproved) {
-            orderItem.order_status = 'returned';
-        } else {
-            orderItem.order_status = 'delivered';
+        if (item.return_request.is_response_send) {
+            return res.status(409).json({
+                success: false,
+                message: 'This return request has already been answered',
+            });
+        }
+        if (item.order_status !== 'delivered') {
+            return res.status(400).json({
+                success: false,
+                message: `Only delivered items can be returned. This item is ${item.order_status}.`,
+            });
         }
 
-        await order.save();
-
-        let refundAmount = orderItem.totalProductPrice;
-        if (order.coupon_discount > 0) {
-            const totalOrderValue = order.order_items.reduce(
-                (sum, item) => sum + item.totalProductPrice,
-                0,
-            );
-            const itemProportion =
-                orderItem.totalProductPrice / totalOrderValue;
-            const itemCouponDiscount = order.coupon_discount * itemProportion;
-            refundAmount -= itemCouponDiscount;
+        const newStatus = isApproved ? 'returned' : 'delivered';
+        const updated = await updateOrderItemIf(
+            orderId,
+            itemId,
+            {
+                order_status: 'delivered',
+                'return_request.is_requested': true,
+                'return_request.is_response_send': { $ne: true },
+            },
+            {
+                'order_items.$.order_status': newStatus,
+                'order_items.$.return_request.is_approved': isApproved,
+                'order_items.$.return_request.is_response_send': true,
+            },
+        );
+        if (!updated) {
+            return res.status(409).json({
+                success: false,
+                message: 'This return request has already been answered',
+            });
         }
-
-        await order.save();
+        item.order_status = newStatus;
+        item.return_request.is_approved = isApproved;
+        item.return_request.is_response_send = true;
 
         if (isApproved) {
-            const product = await Product.findById(orderItem.product);
-            if (product) {
-                const sizeIndex = product.sizes.findIndex(
-                    (s) => s.size === orderItem.selectedSize,
-                );
-                if (sizeIndex !== -1) {
-                    product.sizes[sizeIndex].stock += orderItem.quantity;
-                    product.totalStock += orderItem.quantity;
-                    await product.save();
-                }
-            }
-        }
-
-        if (isApproved) {
-            if (
-                order.payment_method === 'Wallet' ||
-                order.payment_method === 'RazorPay'
-            ) {
-                let wallet = await Wallet.findOne({ user: order.userId });
-
-                if (!wallet) {
-                    wallet = new Wallet({
-                        user: order.userId,
-                        balance: 0,
-                        transactions: [],
-                    });
-                }
-                wallet.balance += refundAmount;
-                wallet?.transactions.push({
-                    order_id: order._id,
-                    transaction_date: new Date(),
-                    transaction_type: 'credit',
-                    transaction_status: 'completed',
-                    amount: refundAmount,
-                });
-
-                await wallet.save();
+            await restockItem(item);
+            if (isPrepaid(order)) {
+                await refundToWallet(order, getRefundAmount(order, item));
             }
         }
 

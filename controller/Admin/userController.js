@@ -4,7 +4,8 @@ const Order = require('../../model/order');
 //GET ---Get the data of the users in the admin side....
 const getCoutomers = async (req, res) => {
     try {
-        const users = await User.find({});
+        // Never send password hashes or Google account ids to the browser.
+        const users = await User.find({}).select('-password -googleId');
         if (users) {
             res.status(200).json({
                 users,

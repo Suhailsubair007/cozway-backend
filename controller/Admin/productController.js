@@ -2,6 +2,22 @@ const Category = require('../../model/Category');
 const Product = require('../../model/Product');
 const Offer = require('../../model/Offer');
 
+// Returns an error message if the prices are invalid, otherwise null.
+// offerPrice is what customers actually pay, so it must be above zero and
+// can't be more than the regular price.
+const validatePrices = (price, offerPrice) => {
+    if (!(Number(price) > 0)) {
+        return 'Price must be a positive number.';
+    }
+    if (!(Number(offerPrice) > 0)) {
+        return 'Offer price must be a positive number.';
+    }
+    if (Number(offerPrice) > Number(price)) {
+        return 'Offer price cannot be more than the regular price.';
+    }
+    return null;
+};
+
 //POST---To add a product and save to the database.....
 const addProduct = async (req, res) => {
     try {
@@ -31,6 +47,12 @@ const addProduct = async (req, res) => {
                 .status(400)
                 .json({ message: 'All fields are required.' });
         }
+
+        const priceError = validatePrices(price, offerPrice);
+        if (priceError) {
+            return res.status(400).json({ message: priceError });
+        }
+
         const totalStock = sizes.reduce((total, size) => total + size.stock, 0);
 
         const existingCategory = await Category.findById(category);
@@ -165,13 +187,20 @@ const updateProduct = async (req, res) => {
             }
         }
 
+        const newPrice = price || existingProduct.price;
+        const newOfferPrice =
+            offerPrice !== undefined ? offerPrice : existingProduct.offerPrice;
+        const priceError = validatePrices(newPrice, newOfferPrice);
+        if (priceError) {
+            return res.status(400).json({ message: priceError });
+        }
+
         // Update fields only if they are provided in the request...
         existingProduct.name = name || existingProduct.name;
         existingProduct.description =
             description || existingProduct.description;
-        existingProduct.price = price || existingProduct.price;
-        existingProduct.offerPrice =
-            offerPrice !== undefined ? offerPrice : existingProduct.offerPrice;
+        existingProduct.price = newPrice;
+        existingProduct.offerPrice = newOfferPrice;
         existingProduct.category = category || existingProduct.category;
         existingProduct.fit = fit || existingProduct.fit;
         existingProduct.sleeve = sleeve || existingProduct.sleeve;
