@@ -1,5 +1,6 @@
 const User = require('../../model/User');
 const Order = require('../../model/order');
+const { countedItemStages, roundMoney } = require('../../Helper/salesRules');
 
 //GET ---Get the data of the users in the admin side....
 const getCoutomers = async (req, res) => {
@@ -39,75 +40,60 @@ const updateCoustomerStatus = async (req, res) => {
     }
 };
 
+// Sales and customers per month ('%Y-%m') or year ('%Y'), from counted items.
+const salesByPeriod = async (format, key) => {
+    const rows = await Order.aggregate([
+        ...countedItemStages(),
+        {
+            $group: {
+                _id: { $dateToString: { format, date: '$placed_at' } },
+                sales: { $sum: '$item_amount' },
+                customers: { $addToSet: '$userId' },
+            },
+        },
+        { $sort: { _id: 1 } },
+    ]);
+    return rows.map((row) => ({
+        [key]: row._id,
+        sales: roundMoney(row.sales),
+        customers: row.customers.length,
+    }));
+};
+
+// GET--Totals and sales chart data for the admin dashboard.
+// Revenue and the chart count sales by the rules in Helper/salesRules.js.
 const getOrderStatistics = async (req, res) => {
     try {
-        const totalOrders = await Order.countDocuments();
-        const totalUsers = await User.countDocuments();
-
-        const totalPendingOrders = await Order.aggregate([
-            { $unwind: '$order_items' },
-            { $match: { 'order_items.order_status': 'pending' } },
-            { $count: 'count' },
-        ]);
-
-        const totalOrderRevenue = await Order.aggregate([
-            {
-                $group: {
-                    _id: null,
-                    totalRevenue: { $sum: '$total_price_with_discount' },
-                },
-            },
-        ]);
-
-        // Monthly sales and customer data
-        const monthlySalesData = await Order.aggregate([
-            {
-                $group: {
-                    _id: {
-                        $dateToString: { format: '%Y-%m', date: '$placed_at' },
+        const [
+            totalOrders,
+            totalUsers,
+            totalPendingOrders,
+            revenue,
+            monthlySalesData,
+            yearlySalesData,
+        ] = await Promise.all([
+            Order.countDocuments(),
+            User.countDocuments(),
+            // Orders with at least one item still waiting to be shipped.
+            Order.countDocuments({ 'order_items.order_status': 'pending' }),
+            Order.aggregate([
+                ...countedItemStages(),
+                {
+                    $group: {
+                        _id: null,
+                        totalRevenue: { $sum: '$item_amount' },
                     },
-                    sales: { $sum: '$total_price_with_discount' },
-                    customers: { $addToSet: '$userId' },
                 },
-            },
-            {
-                $project: {
-                    _id: 0,
-                    month: '$_id',
-                    sales: 1,
-                    customers: { $size: '$customers' },
-                },
-            },
-            { $sort: { month: 1 } },
-        ]);
-
-        // Yearly sales data
-        const yearlySalesData = await Order.aggregate([
-            {
-                $group: {
-                    _id: {
-                        $dateToString: { format: '%Y', date: '$placed_at' },
-                    },
-                    sales: { $sum: '$total_price_with_discount' },
-                    customers: { $addToSet: '$userId' },
-                },
-            },
-            {
-                $project: {
-                    _id: 0,
-                    year: '$_id',
-                    sales: 1,
-                    customers: { $size: '$customers' },
-                },
-            },
-            { $sort: { year: 1 } },
+            ]),
+            salesByPeriod('%Y-%m', 'month'),
+            salesByPeriod('%Y', 'year'),
         ]);
 
         res.status(200).json({
             totalOrders,
             totalUsers,
-            totalPendingOrders: totalPendingOrders[0]?.count || 0,
-            totalOrderRevenue: totalOrderRevenue[0]?.totalRevenue || 0,
+            totalPendingOrders,
+            totalOrderRevenue: roundMoney(revenue[0]?.totalRevenue),
             monthlySalesData,
             yearlySalesData,
         });

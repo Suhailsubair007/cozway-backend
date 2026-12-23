@@ -2,9 +2,17 @@ const Order = require('../../model/order');
 const PdfPrinter = require('pdfmake');
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit-table');
+const {
+    COUNTED_ORDER_FILTER,
+    countedItems,
+    countedItemStages,
+    roundMoney,
+} = require('../../Helper/salesRules');
 
 // Builds the order filter for a report period: daily, weekly, monthly,
 // yearly, or custom (needs startDate and endDate as YYYY-MM-DD).
+// It matches orders in the period with at least one item that counts as a
+// sale (see Helper/salesRules.js).
 // Returns { error } when the period or dates are invalid.
 const getReportFilter = (period, startDate, endDate) => {
     let from = new Date();
@@ -42,19 +50,33 @@ const getReportFilter = (period, startDate, endDate) => {
     return {
         filter: {
             placed_at: { $gte: from, $lte: to },
-            'order_items.order_status': { $nin: ['cancelled', 'returned'] },
+            ...COUNTED_ORDER_FILTER,
         },
     };
 };
 
-// Orders for a report, with customer and product details.
+// Orders for a report, newest first, with customer and product names.
 // limit 0 means no limit (used for the downloads).
 const findReportOrders = (filter, skip = 0, limit = 0) =>
     Order.find(filter)
-        .populate('userId')
-        .populate('order_items.product')
+        .sort({ placed_at: -1, _id: -1 })
+        .populate('userId', 'name email')
+        .populate('order_items.product', 'name')
         .skip(skip)
-        .limit(limit);
+        .limit(limit)
+        .lean();
+
+// An order's counted items and what they add up to.
+const orderSales = (order) => {
+    const items = countedItems(order);
+    const sum = (key) => items.reduce((total, line) => total + line[key], 0);
+    return {
+        items,
+        amount: sum('amount'),
+        coupon: sum('coupon'),
+        discount: sum('discount'),
+    };
+};
 
 //GET--To get the sales report  for the admin...
 const getSalesReport = async (req, res) => {
@@ -68,30 +90,39 @@ const getSalesReport = async (req, res) => {
             return res.status(400).json({ message: error });
         }
 
-        const salesReport = await findReportOrders(
-            filter,
-            (page - 1) * limit,
-            limit,
-        );
-        const report = await Order.find(filter);
+        const [orders, totalSalesCount, totals] = await Promise.all([
+            findReportOrders(filter, (page - 1) * limit, limit),
+            Order.countDocuments(filter),
+            Order.aggregate([
+                ...countedItemStages(filter),
+                {
+                    $group: {
+                        _id: null,
+                        amount: { $sum: '$item_amount' },
+                        discount: { $sum: '$item_discount' },
+                    },
+                },
+            ]),
+        ]);
 
-        const totalSalesCount = report.length;
-        const totalPage = Math.ceil(totalSalesCount / limit);
-        const totalOrderAmount = report.reduce(
-            (acc, order) => acc + order.total_price_with_discount,
-            0,
-        );
-        const totalDiscount = report.reduce(
-            (acc, order) => acc + order.total_discount,
-            0,
-        );
+        // Each row also says what the order adds to the report, since
+        // cancelled and returned items are left out.
+        const salesReport = orders.map((order) => {
+            const sales = orderSales(order);
+            return {
+                ...order,
+                counted_item_count: sales.items.length,
+                counted_amount: roundMoney(sales.amount),
+                counted_discount: roundMoney(sales.discount),
+            };
+        });
 
         res.status(200).json({
             salesReport,
             totalSalesCount,
-            totalOrderAmount,
-            totalDiscount,
-            totalPage,
+            totalOrderAmount: roundMoney(totals[0]?.amount),
+            totalDiscount: roundMoney(totals[0]?.discount),
+            totalPage: Math.ceil(totalSalesCount / limit),
             page,
         });
     } catch (error) {
@@ -127,8 +158,9 @@ const download_sales_report_pdf = async (req, res) => {
 
         for (let index = 0; index < reports.length; index++) {
             const report = reports[index];
+            const sales = orderSales(report);
 
-            consolidatedTotal += report.total_price_with_discount;
+            consolidatedTotal += sales.amount;
 
             if (pdfDoc.y > 700) {
                 pdfDoc.addPage();
@@ -144,7 +176,9 @@ const download_sales_report_pdf = async (req, res) => {
             pdfDoc.text(
                 `Order Date: ${new Date(report.placed_at).toLocaleDateString()}`,
             );
-            pdfDoc.text(`Customer Name: ${report.userId.name}`);
+            pdfDoc.text(
+                `Customer Name: ${report.userId?.name ?? 'Deleted user'}`,
+            );
             pdfDoc.text(`Payment Method: ${report.payment_method}`);
 
             const table = {
@@ -156,12 +190,12 @@ const download_sales_report_pdf = async (req, res) => {
                     'Unit Price (RS)',
                     'Total Price (RS)',
                 ],
-                rows: report.order_items.map((p) => [
-                    p.product.name,
-                    p.order_status,
-                    p.quantity.toString(),
-                    p.price.toFixed(2),
-                    p.totalProductPrice.toFixed(2),
+                rows: sales.items.map(({ item }) => [
+                    item.product?.name ?? 'Deleted product',
+                    item.order_status,
+                    item.quantity.toString(),
+                    item.price.toFixed(2),
+                    item.totalProductPrice.toFixed(2),
                 ]),
             };
 
@@ -187,15 +221,11 @@ const download_sales_report_pdf = async (req, res) => {
             pdfDoc
                 .font('Helvetica-Bold')
                 .fontSize(10)
+                .text(`Final Coupon Discount: RS. ${sales.coupon.toFixed(2)}`)
                 .text(
-                    `Final Coupon Discount: RS. ${report.coupon_discount.toFixed(2)}`,
+                    `Final Product Discount: RS. ${sales.discount.toFixed(2)}`,
                 )
-                .text(
-                    `Final Product Discount: RS. ${report.total_discount.toFixed(2)}`,
-                )
-                .text(
-                    `Final Amount: RS. ${report.total_price_with_discount.toFixed(2)}`,
-                );
+                .text(`Final Amount: RS. ${sales.amount.toFixed(2)}`);
 
             pdfDoc.moveDown(1);
             if (index < reports.length - 1 && pdfDoc.y > 650) {
@@ -242,14 +272,34 @@ const download_sales_report_xl = async (req, res) => {
         const workbook = new ExcelJS.Workbook();
         const worksheet = workbook.addWorksheet('Sales Report');
 
+        // One row per counted item. Discount, coupon and final amount are
+        // that item's share of the order's, so each column adds up to the
+        // report totals.
+        const money = { numFmt: '0.00' };
         worksheet.columns = [
+            { header: 'Order ID', key: 'orderId', width: 26 },
             { header: 'Product Name', key: 'productName', width: 25 },
             { header: 'Quantity', key: 'quantity', width: 10 },
-            { header: 'Unit Price', key: 'unitPrice', width: 15 },
-            { header: 'Total Price', key: 'totalPrice', width: 15 },
-            { header: 'Discount', key: 'discount', width: 15 },
-            { header: 'Coupon Deduction', key: 'couponDeduction', width: 15 },
-            { header: 'Final Amount', key: 'finalAmount', width: 15 },
+            { header: 'Unit Price', key: 'unitPrice', width: 15, style: money },
+            {
+                header: 'Total Price',
+                key: 'totalPrice',
+                width: 15,
+                style: money,
+            },
+            { header: 'Discount', key: 'discount', width: 15, style: money },
+            {
+                header: 'Coupon Deduction',
+                key: 'couponDeduction',
+                width: 15,
+                style: money,
+            },
+            {
+                header: 'Final Amount',
+                key: 'finalAmount',
+                width: 15,
+                style: money,
+            },
             { header: 'Order Date', key: 'orderDate', width: 20 },
             { header: 'Customer Name', key: 'customer_name', width: 20 },
             { header: 'Payment Method', key: 'paymentMethod', width: 20 },
@@ -258,23 +308,24 @@ const download_sales_report_xl = async (req, res) => {
         reports.forEach((report) => {
             const orderDate = new Date(report.placed_at).toLocaleDateString();
 
-            const products = report.order_items.map((item) => ({
-                productName: item.product.name,
-                quantity: item.quantity,
-                OrginaalUnitPrice: item.price,
-                totalPrice: item.totalProductPrice,
-                discount: report.total_discount,
-                couponDeduction: report.coupon_discount,
-                finalAmount: report.total_price_with_discount,
-                orderDate: orderDate,
-                customer_name: report.userId.name,
-                paymentMethod: report.payment_method,
-                deliveryStatus: report.order_status,
-            }));
-
-            products.forEach((product) => {
-                worksheet.addRow(product);
-            });
+            orderSales(report).items.forEach(
+                ({ item, amount, coupon, discount }) => {
+                    worksheet.addRow({
+                        orderId: report.order_id,
+                        productName: item.product?.name ?? 'Deleted product',
+                        quantity: item.quantity,
+                        unitPrice: item.price,
+                        totalPrice: item.totalProductPrice,
+                        discount,
+                        couponDeduction: coupon,
+                        finalAmount: amount,
+                        orderDate,
+                        customer_name: report.userId?.name ?? 'Deleted user',
+                        paymentMethod: report.payment_method,
+                        deliveryStatus: item.order_status,
+                    });
+                },
+            );
         });
 
         res.setHeader(
@@ -284,18 +335,18 @@ const download_sales_report_xl = async (req, res) => {
         await workbook.xlsx.write(res);
         res.end();
     } catch (error) {
-        res.status(500).json({
-            message: 'Failed to generate sales report',
-            error,
-        });
+        console.error('Error generating sales report Excel:', error);
+        if (res.headersSent) return res.end();
+        res.status(500).json({ message: 'Failed to generate sales report' });
     }
 };
 
 //GET- Top selling product and categoriers..
+// Counts only items that count as sales (see Helper/salesRules.js).
 const getTopSelling = async (req, res) => {
     try {
         const topProducts = await Order.aggregate([
-            { $unwind: '$order_items' },
+            ...countedItemStages(),
             {
                 $group: {
                     _id: '$order_items.product',
@@ -324,7 +375,7 @@ const getTopSelling = async (req, res) => {
         ]);
 
         const topCategories = await Order.aggregate([
-            { $unwind: '$order_items' },
+            ...countedItemStages(),
             {
                 $lookup: {
                     from: 'products',
