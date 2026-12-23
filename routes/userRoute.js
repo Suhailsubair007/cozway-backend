@@ -4,6 +4,7 @@ const verifyOTP = require('../middleware/verifyOtp');
 const userController = require('../controller/User/userController');
 const address = require('../controller/User/addressController');
 const categoryController = require('../controller/User/categoryController');
+const contactController = require('../controller/User/contactController');
 const productController = require('../controller/User/productController');
 const profileController = require('../controller/User/profileController');
 const cartController = require('../controller/User/cartController');
@@ -23,6 +24,9 @@ router.post('/login', userController.login);
 router.post('/signup', verifyOTP, userController.registerUser);
 router.post('/logout', userController.UserLogout);
 router.post('/send-otp', userController.sendOTP);
+
+//CONTACT FORM (public)
+router.post('/contact', contactController.sendContactMessage);
 
 //REFERAL OFFER ROUTES...
 router.get('/refferalCode', verifyUser, offerController.getReferralCode);

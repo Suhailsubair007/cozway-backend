@@ -123,28 +123,32 @@ const sendOTP = async (req, res) => {
                 message: 'User alredy registered..',
             });
         }
-        let otp = otpGenarator.generate(5, {
+        // Digits only: the code boxes accept numbers.
+        const digitsOnly = {
             upperCaseAlphabets: false,
             lowerCaseAlphabets: false,
             specialChars: false,
-        });
+        };
+        let otp = otpGenarator.generate(5, digitsOnly);
         let result = await OTP.findOne({ otp: otp });
         while (result) {
-            otp = otpGenarator.generate(5, {
-                upperCaseAlphabets: false,
-            });
+            otp = otpGenarator.generate(5, digitsOnly);
             result = await OTP.findOne({ otp: otp });
         }
-        const otpPayload = { email, otp };
-        const otpBody = await OTP.create(otpPayload);
+        // Saving the OTP emails it (otpModel); if the email fails, this throws.
+        await OTP.create({ email, otp });
+        // The code goes only by email, never in the response, so the email
+        // address is really verified.
         res.status(200).json({
             success: true,
             message: 'OTP sent successfully',
-            otp,
         });
     } catch (error) {
-        console.error(error.message);
-        return res.status(500).json({ success: false, error: error.message });
+        console.error('Error sending signup OTP:', error.message);
+        return res.status(500).json({
+            success: false,
+            message: "We couldn't send the verification code. Please try again later.",
+        });
     }
 };
 
@@ -175,16 +179,20 @@ const sendOTPForPasswordReset = async (req, res) => {
             });
             existingOtp = await OTP.findOne({ otp });
         }
+        // Saving the OTP emails it (otpModel); if the email fails, this throws.
         await OTP.create({ email, otp });
 
+        // The code goes only by email, never in the response.
         res.status(200).json({
             success: true,
             message: 'OTP sent successfully',
-            otp,
         });
     } catch (error) {
-        console.error(error);
-        res.status(500).json({ success: false, message: 'Server error' });
+        console.error('Error sending password reset OTP:', error.message);
+        res.status(500).json({
+            success: false,
+            message: "We couldn't send the reset code. Please try again later.",
+        });
     }
 };
 

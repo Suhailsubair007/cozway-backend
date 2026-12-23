@@ -16,9 +16,12 @@ const fetchLatestProduct = async (req, res) => {
         const products = await Product.find({
             is_active: true,
             category: await listedCategoryFilter(),
-        }).sort({
-            createdAt: -1,
-        });
+        })
+            .sort({
+                createdAt: -1,
+            })
+            // The home page cards show the price after the product's offer.
+            .populate('offer', 'offer_value');
 
         res.status(200).json(products);
     } catch (error) {
@@ -41,11 +44,17 @@ const fetchSectionProducts = async (categoryName) => {
     const products = await Product.find({
         category: category._id,
         is_active: true,
-    });
+    }).populate('offer', 'offer_value');
+    // Prices let the home page cards show what the shirt costs:
+    // price is the MRP, offerPrice the selling price, offer a % off that.
     return products.map((product) => ({
         name: product.name,
         image: product.images[0],
         id: product._id,
+        price: product.price,
+        offerPrice: product.offerPrice,
+        offer: product.offer ? { offer_value: product.offer.offer_value } : null,
+        totalStock: product.totalStock,
     }));
 };
 

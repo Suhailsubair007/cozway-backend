@@ -106,7 +106,10 @@ const mailSender = async (email, title, bodyContent) => {
         // console.log("Email info: ", info);
         return info;
     } catch (error) {
-        console.error(error.message);
+        // Re-throw so callers know the email wasn't sent (e.g. missing
+        // MAIL_USER / MAIL_PASS), instead of reporting success.
+        console.error('Error sending email:', error.message);
+        throw error;
     }
 };
 
