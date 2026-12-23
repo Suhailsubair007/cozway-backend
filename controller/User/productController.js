@@ -175,6 +175,19 @@ const advancedSearch = async (req, res) => {
             query.sleeve = { $in: sleeves.split(',') };
         }
 
+        // Shirt details: comma-separated lists, e.g. colors=Navy,White.
+        const detailFilters = {
+            color: req.query.colors,
+            fabric: req.query.fabrics,
+            pattern: req.query.patterns,
+            collar: req.query.collars,
+        };
+        for (const [field, value] of Object.entries(detailFilters)) {
+            if (typeof value === 'string' && value.length > 0) {
+                query[field] = { $in: value.split(',') };
+            }
+        }
+
         let sortOption = {};
         switch (sortBy) {
             case 'price_asc':

@@ -11,6 +11,12 @@ const categorySchema = new mongoose.Schema(
         description: {
             type: String,
         },
+        // Optional cover image (Cloudinary URL), cropped to 3:4.
+        image: {
+            type: String,
+            trim: true,
+            default: null,
+        },
         is_active: {
             type: Boolean,
             default: true,

@@ -1,4 +1,13 @@
 const mongoose = require('mongoose');
+const {
+    FITS,
+    SLEEVES,
+    COLORS,
+    FABRICS,
+    PATTERNS,
+    COLLARS,
+    PRODUCT_LIMITS,
+} = require('../utils/productOptions');
 
 const productSchema = new mongoose.Schema(
     {
@@ -32,13 +41,37 @@ const productSchema = new mongoose.Schema(
         },
         fit: {
             type: String,
-            enum: ['Slim Fit', 'Regular Fit', 'Loose Fit'],
+            enum: FITS,
             required: true,
         },
         sleeve: {
             type: String,
-            enum: ['Full Sleeve', 'Half Sleeve', 'Elbow Sleeve'],
+            enum: SLEEVES,
             required: true,
+        },
+        // Shirt details. The admin API requires them for new products; the
+        // schema doesn't, so products saved before they existed still load
+        // and save (stock updates on orders) until an admin edits them.
+        color: {
+            type: String,
+            enum: COLORS,
+        },
+        fabric: {
+            type: String,
+            enum: FABRICS,
+        },
+        pattern: {
+            type: String,
+            enum: PATTERNS,
+        },
+        collar: {
+            type: String,
+            enum: COLLARS,
+        },
+        care: {
+            type: String,
+            trim: true,
+            maxlength: PRODUCT_LIMITS.careMax,
         },
         sizes: [
             {
