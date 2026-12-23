@@ -45,9 +45,12 @@ const registerUser = async (req, res) => {
         });
 
         await newUser.save();
+        // Log the new user straight in, the same way login does.
+        genarateAccesTockenUser(res, newUser._id);
+        genarateRefreshTockenUser(res, newUser._id);
         res.status(201).json({
             message: 'User registered successfully',
-            user: { email, name, phone },
+            user: { name, email, id: newUser._id },
         });
     } catch (error) {
         console.error(error);
