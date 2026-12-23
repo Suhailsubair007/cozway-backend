@@ -3,208 +3,101 @@ const PdfPrinter = require('pdfmake');
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit-table');
 
-//Function for get the sales report based on the selacted date....
-const getSalesReportDate = async (
-    skip = 0,
-    limit = 0,
-    startDate,
-    endDate,
-    period,
-) => {
-    let dateSelection = {};
-    const currentDate = new Date();
-
-    if (period === 'custom' && startDate && endDate) {
-        const start = new Date(startDate).setHours(0, 0, 0, 0);
-        const end = new Date(endDate).setHours(23, 59, 59, 999);
-        dateSelection = {
-            placed_at: { $gte: new Date(start), $lte: new Date(end) },
-            'order_items.order_status': { $ne: 'cancelled' },
-        };
-        return await Order.find(dateSelection)
-            .populate('userId')
-            .populate('order_items.product')
-            .skip(skip)
-            .limit(limit);
-    }
+// Builds the order filter for a report period: daily, weekly, monthly,
+// yearly, or custom (needs startDate and endDate as YYYY-MM-DD).
+// Returns { error } when the period or dates are invalid.
+const getReportFilter = (period, startDate, endDate) => {
+    let from = new Date();
+    let to = new Date();
 
     switch (period) {
         case 'daily':
-            currentDate.setHours(0, 0, 0);
-            dateSelection = {
-                placed_at: {
-                    $gte: currentDate,
-                    $lt: new Date(),
-                },
-                'order_items.order_status': {
-                    $nin: ['cancelled', 'returned'],
-                },
-            };
+            from.setHours(0, 0, 0, 0);
             break;
         case 'weekly':
-            dateSelection = {
-                placed_at: {
-                    $gte: new Date(
-                        currentDate.setDate(currentDate.getDate() - 7),
-                    ),
-                    $lt: new Date(),
-                },
-                'order_items.order_status': {
-                    $nin: ['cancelled', 'returned'],
-                },
-            };
+            from.setDate(from.getDate() - 7);
             break;
         case 'monthly':
-            dateSelection = {
-                placed_at: {
-                    $gte: new Date(
-                        currentDate.setMonth(currentDate.getMonth() - 1),
-                    ),
-                    $lt: new Date(),
-                },
-                'order_items.order_status': {
-                    $nin: ['cancelled', 'returned'],
-                },
-            };
+            from.setMonth(from.getMonth() - 1);
             break;
         case 'yearly':
-            dateSelection = {
-                placed_at: {
-                    $gte: new Date(
-                        currentDate.setFullYear(currentDate.getFullYear() - 1),
-                    ),
-                    $lt: new Date(),
-                },
-                'order_items.order_status': {
-                    $nin: ['cancelled', 'returned'],
-                },
-            };
+            from.setFullYear(from.getFullYear() - 1);
+            break;
+        case 'custom':
+            from = new Date(startDate);
+            to = new Date(endDate);
+            if (!startDate || !endDate || isNaN(from) || isNaN(to)) {
+                return { error: 'Choose both a start date and an end date.' };
+            }
+            if (from > to) {
+                return { error: 'The start date must be before the end date.' };
+            }
+            from.setHours(0, 0, 0, 0);
+            to.setHours(23, 59, 59, 999);
             break;
         default:
-            break;
+            return { error: `Unknown report period: ${period}` };
     }
-    return await Order.find(dateSelection)
+
+    return {
+        filter: {
+            placed_at: { $gte: from, $lte: to },
+            'order_items.order_status': { $nin: ['cancelled', 'returned'] },
+        },
+    };
+};
+
+// Orders for a report, with customer and product details.
+// limit 0 means no limit (used for the downloads).
+const findReportOrders = (filter, skip = 0, limit = 0) =>
+    Order.find(filter)
         .populate('userId')
         .populate('order_items.product')
         .skip(skip)
         .limit(limit);
-};
 
 //GET--To get the sales report  for the admin...
 const getSalesReport = async (req, res) => {
-    const {
-        startDate = null,
-        endDate = null,
-        period = 'daily',
-        page = 1,
-        limit = 5,
-    } = req.query;
+    try {
+        const { startDate, endDate, period = 'daily' } = req.query;
+        const page = Math.max(parseInt(req.query.page) || 1, 1);
+        const limit = Math.max(parseInt(req.query.limit) || 5, 1);
 
-    const skip = (page - 1) * limit;
+        const { filter, error } = getReportFilter(period, startDate, endDate);
+        if (error) {
+            return res.status(400).json({ message: error });
+        }
 
-    let dateSelection = {};
+        const salesReport = await findReportOrders(
+            filter,
+            (page - 1) * limit,
+            limit,
+        );
+        const report = await Order.find(filter);
 
-    const currentDate = new Date();
+        const totalSalesCount = report.length;
+        const totalPage = Math.ceil(totalSalesCount / limit);
+        const totalOrderAmount = report.reduce(
+            (acc, order) => acc + order.total_price_with_discount,
+            0,
+        );
+        const totalDiscount = report.reduce(
+            (acc, order) => acc + order.total_discount,
+            0,
+        );
 
-    if (period === 'custom' && startDate && endDate) {
-        const start = new Date(startDate).setHours(0, 0, 0, 0);
-        const end = new Date(endDate).setHours(23, 59, 59, 999);
-        dateSelection = {
-            placed_at: { $gte: new Date(start), $lte: new Date(end) },
-            'order_items.order_status': { $ne: 'cancelled' },
-        };
-        return await Order.find(dateSelection)
-            .populate('userId')
-            .populate('order_items.product')
-            .skip(skip)
-            .limit(limit);
+        res.status(200).json({
+            salesReport,
+            totalSalesCount,
+            totalOrderAmount,
+            totalDiscount,
+            totalPage,
+            page,
+        });
+    } catch (error) {
+        console.error('Error fetching sales report:', error);
+        res.status(500).json({ message: 'Failed to load the sales report' });
     }
-    switch (period) {
-        case 'daily':
-            currentDate.setHours(0, 0, 0);
-            dateSelection = {
-                placed_at: {
-                    $gte: currentDate,
-                    $lt: new Date(),
-                },
-                'order_items.order_status': {
-                    $nin: ['cancelled', 'returned'],
-                },
-            };
-            break;
-        case 'weekly':
-            dateSelection = {
-                placed_at: {
-                    $gte: new Date(
-                        currentDate.setDate(currentDate.getDate() - 7),
-                    ),
-                    $lt: new Date(),
-                },
-                'order_items.order_status': {
-                    $nin: ['cancelled', 'returned'],
-                },
-            };
-            break;
-        case 'monthly':
-            dateSelection = {
-                placed_at: {
-                    $gte: new Date(
-                        currentDate.setMonth(currentDate.getMonth() - 1),
-                    ),
-                    $lt: new Date(),
-                },
-                'order_items.order_status': {
-                    $nin: ['cancelled', 'returned'],
-                },
-            };
-            break;
-        case 'yearly':
-            dateSelection = {
-                placed_at: {
-                    $gte: new Date(
-                        currentDate.setFullYear(currentDate.getFullYear() - 1),
-                    ),
-                    $lt: new Date(),
-                },
-                'order_items.order_status': {
-                    $nin: ['cancelled', 'returned'],
-                },
-            };
-            break;
-        default:
-            break;
-    }
-
-    const salesReport = await getSalesReportDate(
-        skip,
-        limit,
-        startDate,
-        endDate,
-        period,
-    );
-
-    const totalReportCount = await Order.countDocuments(dateSelection);
-    const totalPage = Math.ceil(totalReportCount / limit);
-    const report = await Order.find(dateSelection);
-
-    const totalSalesCount = report.length;
-    const totalOrderAmount = report.reduce(
-        (acc, report) => acc + report.total_price_with_discount,
-        0,
-    );
-
-    const totalDiscount = report.reduce((productAcc, item) => {
-        return productAcc + item.total_discount;
-    }, 0);
-
-    res.status(200).json({
-        salesReport,
-        totalSalesCount,
-        totalOrderAmount,
-        totalDiscount,
-        totalPage,
-        page,
-    });
 };
 
 // GET--To download  the sals report in pdf format.....
@@ -212,13 +105,11 @@ const download_sales_report_pdf = async (req, res) => {
     const { startDate, endDate, period } = req.query;
 
     try {
-        const reports = await getSalesReportDate(
-            0,
-            0,
-            startDate,
-            endDate,
-            period,
-        );
+        const { filter, error } = getReportFilter(period, startDate, endDate);
+        if (error) {
+            return res.status(400).json({ message: error });
+        }
+        const reports = await findReportOrders(filter);
 
         const pdfDoc = new PDFDocument({ margin: 50, size: 'A4' });
         res.setHeader(
@@ -342,13 +233,11 @@ const download_sales_report_pdf = async (req, res) => {
 const download_sales_report_xl = async (req, res) => {
     try {
         const { startDate, endDate, period } = req.query;
-        const reports = await getSalesReportDate(
-            0,
-            0,
-            startDate,
-            endDate,
-            period,
-        );
+        const { filter, error } = getReportFilter(period, startDate, endDate);
+        if (error) {
+            return res.status(400).json({ message: error });
+        }
+        const reports = await findReportOrders(filter);
 
         const workbook = new ExcelJS.Workbook();
         const worksheet = workbook.addWorksheet('Sales Report');
