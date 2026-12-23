@@ -39,9 +39,14 @@ const AddItemToWishlist = async (req, res) => {
 const getAllWishlistItems = async (req, res) => {
     try {
         const { userId } = req.params;
-        const wishlist = await Wishlist.findOne({ user: userId }).populate(
-            'items.product',
-        );
+        // With the offer and category, so the page can show the real price.
+        const wishlist = await Wishlist.findOne({ user: userId }).populate({
+            path: 'items.product',
+            populate: [
+                { path: 'offer', select: 'offer_value' },
+                { path: 'category', select: 'name' },
+            ],
+        });
 
         if (!wishlist) {
             return res.status(404).json({
