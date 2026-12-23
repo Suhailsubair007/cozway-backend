@@ -1,12 +1,12 @@
 const mongoose = require('mongoose');
 
 const connectDB = async () => {
-    try {
-        await mongoose.connect(process.env.MONGO_URI);
-        console.log('Database connected');
-    } catch (err) {
-        console.log('Error connecting', err);
+    if (!process.env.MONGO_URI) {
+        throw new Error('MONGO_URI is not set');
     }
+
+    await mongoose.connect(process.env.MONGO_URI);
+    console.log('Database connected');
 };
 
 module.exports = connectDB;
