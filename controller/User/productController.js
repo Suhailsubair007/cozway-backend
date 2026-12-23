@@ -1,9 +1,22 @@
 const Product = require('../../model/Product');
+const Category = require('../../model/Category');
+
+// Unlisting a category hides it from the shop, so its products are hidden too.
+// Every shop query below adds this filter on the product's category.
+const listedCategoryFilter = async () => ({
+    $nin: await Category.find({ is_active: false }).distinct('_id'),
+});
+
+// Search text is matched literally, so "(" or "*" can't break the query.
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 ///controller for fetch the lstest products...
 const fetchLatestProduct = async (req, res) => {
     try {
-        const products = await Product.find({ is_active: true }).sort({
+        const products = await Product.find({
+            is_active: true,
+            category: await listedCategoryFilter(),
+        }).sort({
             createdAt: -1,
         });
 
@@ -14,25 +27,31 @@ const fetchLatestProduct = async (req, res) => {
     }
 };
 
+// Products of the listed category with this name, for the homepage sections.
+// The name is matched ignoring case (category names are unique ignoring case).
+const fetchSectionProducts = async (categoryName) => {
+    const category = await Category.findOne({
+        name: categoryName,
+        is_active: true,
+    }).collation({ locale: 'en', strength: 2 });
+    if (!category) {
+        return [];
+    }
+
+    const products = await Product.find({
+        category: category._id,
+        is_active: true,
+    });
+    return products.map((product) => ({
+        name: product.name,
+        image: product.images[0],
+        id: product._id,
+    }));
+};
+
 const fetchCasualProducts = async (req, res) => {
     try {
-        const products = await Product.find({ is_active: true }).populate(
-            'category',
-            'name',
-        );
-
-        const casualProducts = products
-            .filter(
-                (product) =>
-                    product.category && product.category.name === 'Casual',
-            )
-            .map((product) => ({
-                name: product.name,
-                image: product.images[0],
-                id: product._id,
-            }));
-
-        res.status(200).json(casualProducts);
+        res.status(200).json(await fetchSectionProducts('Casual'));
     } catch (error) {
         console.error('Error fetching casual products:', error);
         res.status(500).json({
@@ -44,25 +63,9 @@ const fetchCasualProducts = async (req, res) => {
 // Fetch active formal category shirts
 const fetchFormalShirts = async (req, res) => {
     try {
-        const products = await Product.find({ is_active: true }).populate(
-            'category',
-            'name',
-        );
-
-        const casualProducts = products
-            .filter(
-                (product) =>
-                    product.category && product.category.name === 'Formal',
-            )
-            .map((product) => ({
-                name: product.name,
-                image: product.images[0],
-                id: product._id,
-            }));
-
-        res.status(200).json(casualProducts);
+        res.status(200).json(await fetchSectionProducts('Formal'));
     } catch (error) {
-        console.error('Error fetching casual products:', error);
+        console.error('Error fetching formal products:', error);
         res.status(500).json({
             message: 'Server error. Please try again later.',
         });
@@ -72,10 +75,10 @@ const fetchFormalShirts = async (req, res) => {
 // Fetch the active products....
 const fetchActiveProduct = async (req, res) => {
     try {
-        const products = await Product.find({ is_active: true }).populate(
-            'category',
-            'name',
-        );
+        const products = await Product.find({
+            is_active: true,
+            category: await listedCategoryFilter(),
+        }).populate('category', 'name');
         res.status(200).json(products);
     } catch (error) {
         console.error(error);
@@ -91,7 +94,8 @@ const fetchProductById = async (req, res) => {
             .populate('category')
             .populate('offer');
 
-        if (!product) {
+        // Unlisted products, and products in an unlisted category, aren't in the shop.
+        if (!product || !product.is_active || !product.category?.is_active) {
             return res.status(404).json({ message: 'Product not found' });
         }
 
@@ -108,10 +112,16 @@ const fetchProductById = async (req, res) => {
 const fetchRelatedProducts = async (req, res) => {
     const { id } = req.params;
     try {
-        const products = await Product.find({
-            category: id,
+        const categoryListed = await Category.exists({
+            _id: id,
             is_active: true,
-        }).populate('category', 'name');
+        });
+        const products = categoryListed
+            ? await Product.find({
+                  category: id,
+                  is_active: true,
+              }).populate('category', 'name')
+            : [];
         if (products.length === 0) {
             return res
                 .status(404)
@@ -140,17 +150,21 @@ const advancedSearch = async (req, res) => {
             sortBy = 'createdAt',
         } = req.query;
 
-        let query = { is_active: true };
+        let query = {
+            is_active: true,
+            category: await listedCategoryFilter(),
+        };
 
         if (searchTerm) {
+            const pattern = escapeRegex(String(searchTerm));
             query.$or = [
-                { name: { $regex: searchTerm, $options: 'i' } },
-                { description: { $regex: searchTerm, $options: 'i' } },
+                { name: { $regex: pattern, $options: 'i' } },
+                { description: { $regex: pattern, $options: 'i' } },
             ];
         }
 
         if (categories && categories.length > 0) {
-            query.category = { $in: categories.split(',') };
+            query.category.$in = categories.split(',');
         }
 
         if (fits && fits.length > 0) {

@@ -1,6 +1,6 @@
 const Category = require('../../model/Category');
 const Product = require('../../model/Product');
-const Offer = require('../../model/Offer');
+const { refreshProductOffers } = require('../../Helper/offerHelperFunctiions');
 
 // Returns an error message if the prices are invalid, otherwise null.
 // offerPrice is what customers actually pay, so it must be above zero and
@@ -17,6 +17,9 @@ const validatePrices = (price, offerPrice) => {
     }
     return null;
 };
+
+// Search text is matched literally, so "(" or "*" can't break the query.
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 //POST---To add a product and save to the database.....
 const addProduct = async (req, res) => {
@@ -60,18 +63,6 @@ const addProduct = async (req, res) => {
             return res.status(400).json({ message: 'Category not found.' });
         }
 
-        const offers = await Offer.find({
-            target_type: 'category',
-            target_id: category,
-        });
-
-        let highestOffer = null;
-        if (offers.length > 0) {
-            highestOffer = offers.reduce((prev, current) => {
-                return prev.offer_value > current.offer_value ? prev : current;
-            });
-        }
-
         const newProduct = new Product({
             name,
             description,
@@ -83,13 +74,14 @@ const addProduct = async (req, res) => {
             sizes,
             totalStock,
             images,
-            offer: highestOffer ? highestOffer._id : null,
         });
 
         const savedProduct = await newProduct.save();
+        // Attach the category's offer, if it has one that hasn't ended.
+        await refreshProductOffers({ _id: savedProduct._id });
         res.status(201).json({
             message: 'Product added successfully!',
-            product: savedProduct,
+            product: await Product.findById(savedProduct._id),
         });
     } catch (error) {
         console.error(error);
@@ -201,6 +193,8 @@ const updateProduct = async (req, res) => {
             description || existingProduct.description;
         existingProduct.price = newPrice;
         existingProduct.offerPrice = newOfferPrice;
+        const categoryChanged =
+            category && String(category) !== String(existingProduct.category);
         existingProduct.category = category || existingProduct.category;
         existingProduct.fit = fit || existingProduct.fit;
         existingProduct.sleeve = sleeve || existingProduct.sleeve;
@@ -214,7 +208,14 @@ const updateProduct = async (req, res) => {
             );
         }
 
-        const updatedProduct = await existingProduct.save();
+        let updatedProduct = await existingProduct.save();
+
+        // A product moved to another category loses the old category's offer
+        // and gets the new one's, unless its own offer is bigger.
+        if (categoryChanged) {
+            await refreshProductOffers({ _id: updatedProduct._id });
+            updatedProduct = await Product.findById(updatedProduct._id);
+        }
 
         res.status(200).json({
             message: 'Product updated successfully!',
@@ -253,7 +254,10 @@ const get_product_offer = async (req, res) => {
         const { searchTerm } = req.query;
         const products = await Product.find(
             {
-                name: { $regex: new RegExp(searchTerm, 'i') },
+                name: {
+                    $regex: escapeRegex(String(searchTerm ?? '')),
+                    $options: 'i',
+                },
                 is_active: true,
             },
             { name: true },
