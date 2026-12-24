@@ -87,6 +87,32 @@ if (cookieSameSite === 'none' && !cookieSecure) {
     );
 }
 
+// Online payments. Without the keys the API still runs; Razorpay checkout
+// and wallet top-ups answer "not available". Without the webhook secret,
+// payments still complete from the checkout callback and the expiry job's
+// check, but a customer who closes the tab mid-payment waits for that check.
+const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+const razorpayKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+const razorpayWebhookSecret = (
+    process.env.RAZORPAY_WEBHOOK_SECRET || ''
+).trim();
+if (!razorpayKeyId || !razorpayKeySecret) {
+    console.warn(
+        'Warning: RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not set: online payments are off',
+    );
+} else {
+    if (!razorpayWebhookSecret) {
+        console.warn(
+            'Warning: RAZORPAY_WEBHOOK_SECRET not set: Razorpay webhooks will be refused',
+        );
+    }
+    if (isProduction && razorpayKeyId.startsWith('rzp_test_')) {
+        console.warn(
+            'Warning: production is using Razorpay TEST keys: no real money is collected',
+        );
+    }
+}
+
 module.exports = {
     nodeEnv,
     isDevelopment,
@@ -124,5 +150,17 @@ module.exports = {
         windowMs: duration('RATE_LIMIT_WINDOW', '15m'),
         // Requests per IP per window, across the whole API.
         max: integer('RATE_LIMIT_MAX', 1000),
+    },
+
+    // Shown at the top of Razorpay Checkout.
+    storeName: process.env.STORE_NAME || 'Cozway',
+
+    razorpay: {
+        keyId: razorpayKeyId,
+        keySecret: razorpayKeySecret,
+        webhookSecret: razorpayWebhookSecret,
+        // How long a customer has to pay for a Razorpay order before it is
+        // cancelled and its stock goes back. Starts again on "Pay now".
+        paymentWindowMs: duration('PAYMENT_WINDOW', '30m'),
     },
 };

@@ -88,8 +88,17 @@ const contactLimiter = createLimiter({
     message: 'Too many messages sent.',
 });
 
+// Starting a payment (placing an order, "Pay now", adding money): each one
+// creates a Razorpay order and, for orders, holds stock.
+const paymentLimiter = createLimiter({
+    windowMs: 15 * MINUTE,
+    limit: 30,
+    message: 'Too many payment attempts.',
+});
+
 module.exports = {
     apiLimiter,
+    paymentLimiter,
     loginLimiter,
     adminLoginLimiter,
     otpSendLimiter,

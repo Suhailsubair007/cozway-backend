@@ -11,6 +11,7 @@ const originCheck = require('./middleware/originCheck');
 const { apiLimiter } = require('./middleware/rateLimiter');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
 const apiRouter = require('./routes');
+const { razorpayWebhook } = require('./controller/paymentWebhookController');
 
 const app = express();
 
@@ -47,6 +48,17 @@ app.use(
             }
         },
     }),
+);
+
+// ─── Webhooks ────────────────────────────────────────────────────────────────
+
+// Razorpay, server to server. Before the JSON parser: its signature is over
+// the exact bytes sent. Not rate limited or origin checked, as nothing here
+// comes from a browser: the signature is the check.
+app.post(
+    '/api/payments/razorpay/webhook',
+    express.raw({ type: '*/*', limit: '1mb' }),
+    razorpayWebhook,
 );
 
 // ─── Parsing ─────────────────────────────────────────────────────────────────

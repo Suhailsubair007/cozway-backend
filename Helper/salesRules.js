@@ -2,7 +2,9 @@
 // The admin dashboard, its sales chart, the top-selling lists and the sales
 // report (page, PDF and Excel) all use these, so their numbers agree.
 //
-// - Orders whose payment failed are not sales.
+// - Orders whose payment failed are not sales, nor RazorPay orders whose
+//   payment hasn't arrived yet (Pending). Cash on delivery orders are, while
+//   Pending, as they are paid on delivery.
 // - Cancelled and returned items are not sales; the rest of the order still is.
 // - An item's sales amount is its totalProductPrice minus its share of the
 //   order's coupon discount. The coupon is split by item price, the same way
@@ -15,9 +17,15 @@
 const EXCLUDED_ITEM_STATUSES = ['cancelled', 'returned'];
 const EXCLUDED_PAYMENT_STATUSES = ['Failed'];
 
+const isUnpaidOnlineOrder = (order) =>
+    order.payment_method === 'RazorPay' && order.payment_status === 'Pending';
+
 // Orders with at least one counted item.
 const COUNTED_ORDER_FILTER = {
-    payment_status: { $nin: EXCLUDED_PAYMENT_STATUSES },
+    $nor: [
+        { payment_status: { $in: EXCLUDED_PAYMENT_STATUSES } },
+        { payment_method: 'RazorPay', payment_status: 'Pending' },
+    ],
     order_items: {
         $elemMatch: { order_status: { $nin: EXCLUDED_ITEM_STATUSES } },
     },
@@ -27,7 +35,8 @@ const isCountedItem = (item) =>
     !EXCLUDED_ITEM_STATUSES.includes(item.order_status);
 
 const isCountedOrder = (order) =>
-    !EXCLUDED_PAYMENT_STATUSES.includes(order.payment_status);
+    !EXCLUDED_PAYMENT_STATUSES.includes(order.payment_status) &&
+    !isUnpaidOnlineOrder(order);
 
 // One item's share of an order-level amount, split by item price.
 const itemShare = (amount, itemPrice, itemsTotal) =>

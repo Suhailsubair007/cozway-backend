@@ -20,6 +20,10 @@ const walletSchema = new mongoose.Schema(
                     type: mongoose.Schema.Types.ObjectId,
                     ref: 'Order',
                 },
+                // Money added through Razorpay: the payment that brought it.
+                payment_id: {
+                    type: String,
+                },
                 transaction_date: {
                     type: Date,
                     required: true,

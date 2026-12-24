@@ -47,6 +47,13 @@ const hasPaidForItem = (order, item) => {
     }
 };
 
+// A RazorPay order whose payment hasn't arrived (Pending) or whose last
+// attempt failed (Failed). It holds its stock but mustn't ship and isn't a
+// sale; the customer can still pay until jobs/paymentExpiryJob.js cancels it.
+const isAwaitingOnlinePayment = (order) =>
+    order.payment_method === 'RazorPay' &&
+    ['Pending', 'Failed'].includes(order.payment_status);
+
 // The item's price minus its share of the order's coupon discount.
 const getRefundAmount = (order, item) => {
     let refundAmount = item.totalProductPrice;
@@ -96,6 +103,7 @@ const refundToWallet = async (order, amount) => {
 module.exports = {
     updateOrderItemIf,
     hasPaidForItem,
+    isAwaitingOnlinePayment,
     getRefundAmount,
     restockItem,
     refundToWallet,

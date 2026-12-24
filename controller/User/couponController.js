@@ -1,87 +1,19 @@
 const Coupon = require('../../model/coupun');
-const { hasEnded, notEndedFilter } = require('../../utils/storeDate');
-
-// The signed-in user's id, as set by verifyUser (middleware/userAuth.js).
-const currentUserId = (req) => req.user;
+const { notEndedFilter } = require('../../utils/storeDate');
+const { evaluateCoupon } = require('../../Helper/couponHelpers');
+const { HttpError } = require('../../utils/transaction');
 
 //POST - Apply coupen controller
+// A quote for the checkout page. Placing the order works the discount out
+// again from the server's own subtotal (controller/User/orderController.js).
 const applyCoupon = async (req, res) => {
     try {
-        const { code } = req.body;
-        const subtotal = Number(req.body.subtotal);
-        // Usage is counted for the signed-in user, not an id from the request.
-        const userId = currentUserId(req);
-
-        if (typeof code !== 'string' || !code.trim()) {
-            return res.status(400).json({
-                message: 'Enter a coupon code',
-            });
-        }
-        if (!Number.isFinite(subtotal) || subtotal <= 0) {
-            return res.status(400).json({
-                message: 'Invalid cart subtotal',
-            });
-        }
-
-        const coupon = await Coupon.findOne({
-            code: code.trim().toUpperCase(),
+        const { coupon, discountAmount } = await evaluateCoupon({
+            code: req.body.code,
+            // Usage is counted for the signed-in user, not an id from the request.
+            userId: req.user,
+            subtotal: Number(req.body.subtotal),
         });
-
-        if (!coupon) {
-            return res.status(404).json({
-                message: 'Coupon not found',
-            });
-        }
-
-        // A coupon works until the end of its last day in India.
-        if (hasEnded(coupon.expiration_date)) {
-            return res.status(400).json({
-                message: 'Coupon has expired',
-            });
-        }
-
-        const userUsage = coupon.users_applied.find(
-            (u) => u.user && u.user.toString() === userId,
-        );
-
-        if (
-            userUsage &&
-            coupon.usage_limit &&
-            userUsage.used_count >= coupon.usage_limit
-        ) {
-            return res.status(400).json({
-                message: 'Coupon usage limit reached for this user',
-            });
-        }
-
-        if (subtotal < coupon.min_purchase_amount) {
-            return res.status(400).json({
-                message: `Minimum purchase amount of ${coupon.min_purchase_amount} is required to apply this coupon`,
-            });
-        }
-
-        let discountAmount;
-        if (coupon.discount_type === 'percentage') {
-            discountAmount = Math.ceil(
-                (subtotal * coupon.discount_value) / 100,
-            );
-            if (coupon.max_discount_amount) {
-                discountAmount = Math.min(
-                    discountAmount,
-                    coupon.max_discount_amount,
-                );
-            }
-        } else {
-            discountAmount = coupon.discount_value;
-            if (coupon.max_discount_amount) {
-                discountAmount = Math.min(
-                    discountAmount,
-                    coupon.max_discount_amount,
-                );
-            }
-        }
-        // Never more than the cart itself.
-        discountAmount = Math.min(discountAmount, subtotal);
 
         // Other customers' usage isn't theirs to see.
         const { users_applied, ...couponDetails } = coupon.toObject();
@@ -92,6 +24,9 @@ const applyCoupon = async (req, res) => {
             message: 'Coupon applied successfully',
         });
     } catch (error) {
+        if (error instanceof HttpError) {
+            return res.status(error.status).json({ message: error.message });
+        }
         console.error(error);
         return res.status(500).json({
             message: 'Server error',

@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const app = require('./app');
 const connectDB = require('./config/dbConfig');
 const { startOfferExpiryJob } = require('./jobs/offerExpiryJob');
+const { startPaymentExpiryJob } = require('./jobs/paymentExpiryJob');
 
 const SHUTDOWN_TIMEOUT_MS = 10 * 1000;
 
@@ -15,6 +16,7 @@ const startServer = async () => {
         console.log(`Server running on port ${env.port} (${env.nodeEnv})`),
     );
     startOfferExpiryJob();
+    startPaymentExpiryJob();
 
     // On a deploy or Ctrl+C: stop taking requests, let open ones finish,
     // then close the database connection.

@@ -91,11 +91,29 @@ const orderSchema = new mongoose.Schema(
             required: true,
             enum: ['Wallet', 'Cash on Delivery', 'RazorPay'],
         },
+        // Pending: cash on delivery not collected yet, or a RazorPay order
+        // waiting for its payment. Failed: a RazorPay payment attempt failed
+        // (the customer can pay again) or the time to pay ran out.
+        // Only the server sets Paid for RazorPay, once Razorpay confirms it.
         payment_status: {
             type: String,
             required: true,
             enum: ['Pending', 'Paid', 'Failed', 'Refunded'],
             default: 'Pending',
+        },
+        // RazorPay orders: the Razorpay order the customer pays, and the
+        // payment that paid it. The full record is in model/Payment.js.
+        razorpay_order_id: {
+            type: String,
+            default: null,
+        },
+        razorpay_payment_id: {
+            type: String,
+            default: null,
+        },
+        paid_at: {
+            type: Date,
+            default: null,
         },
         // Code of the coupon applied to this order, if any.
         coupon: {
@@ -143,13 +161,15 @@ orderSchema.index({ userId: 1, placed_at: -1 });
 orderSchema.index({ placed_at: -1 });
 
 // Order number: COZ + timestamp + 6 random digits, so two orders in the same millisecond don't collide.
+// A static too, for code that needs the number before saving (the Razorpay receipt).
+orderSchema.statics.newOrderNumber = () => {
+    const random = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+    return `COZ${Date.now()}${random}`;
+};
+
 orderSchema.pre('save', function () {
     if (!this.order_id) {
-        const random = crypto
-            .randomInt(0, 1_000_000)
-            .toString()
-            .padStart(6, '0');
-        this.order_id = `COZ${Date.now()}${random}`;
+        this.order_id = this.constructor.newOrderNumber();
     }
 });
 

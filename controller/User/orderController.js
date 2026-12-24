@@ -1,8 +1,10 @@
+const mongoose = require('mongoose');
 const Order = require('../../model/order');
 const Cart = require('../../model/cart');
-const Product = require('../../model/Product');
 const Wallet = require('../../model/Wallet');
-const Coupon = require('../../model/coupun');
+const Address = require('../../model/Addres');
+const Payment = require('../../model/Payment');
+const razorpay = require('../../services/razorpay');
 const {
     updateOrderItemIf,
     hasPaidForItem,
@@ -10,22 +12,36 @@ const {
     restockItem,
     refundToWallet,
 } = require('../../Helper/orderHelpers');
+const {
+    SHIPPING_FEE,
+    COD_LIMIT,
+    lineTotalOf,
+    isOrderable,
+    findOrderableProduct,
+    priceItems,
+    takeStock,
+    removeFromCart,
+} = require('../../Helper/checkoutHelpers');
+const {
+    evaluateCoupon,
+    countCouponUse,
+} = require('../../Helper/couponHelpers');
+const {
+    toPaise,
+    newPayment,
+    checkoutOptions,
+} = require('../../Helper/paymentHelpers');
+const { roundMoney } = require('../../Helper/salesRules');
+const { runInTransaction, HttpError } = require('../../utils/transaction');
+
+const PAYMENT_METHODS = ['Cash on Delivery', 'Wallet', 'RazorPay'];
 
 // req.user is the logged-in customer's id (middleware/userAuth.js).
 const isOrderOwner = (req, order) => req.user === String(order.userId);
 
-// Unlisted products, and products in an unlisted category, can't be ordered.
-const findOrderableProduct = async (productId) => {
-    const product = await Product.findById(productId).populate(
-        'category',
-        'is_active',
-    );
-    if (!product || !product.is_active || !product.category?.is_active) {
-        return null;
-    }
-    return product;
-};
-
+// The checkout page's items, priced from the products as they are now (what
+// createOrder will charge), with quantities capped at the stock left.
+// Items that can't be bought at all are left out.
 const getCheckoutCartItems = async (req, res) => {
     try {
         const { userId } = req.params;
@@ -35,7 +51,7 @@ const getCheckoutCartItems = async (req, res) => {
             populate: [
                 {
                     path: 'category',
-                    select: 'name',
+                    select: 'name is_active',
                 },
                 {
                     path: 'offer',
@@ -48,40 +64,29 @@ const getCheckoutCartItems = async (req, res) => {
             return res.status(404).json({ message: 'Cart not found' });
         }
 
-        const filtered = cartItems.products.filter(
-            (item) => item.quantity > 0 && item.productId.is_active,
-        );
-
-        filtered.forEach((item) => {
+        const filtered = cartItems.products.filter((item) => {
             const product = item.productId;
+            if (item.quantity <= 0 || !isOrderable(product)) return false;
             const sizeData = product.sizes.find((s) => s.size === item.size);
+            // Shown as it can be bought; not saved to the cart.
+            item.quantity = Math.min(item.quantity, sizeData?.stock ?? 0);
+            if (item.quantity <= 0) return false;
 
-            if (sizeData) {
-                if (item.quantity > sizeData.stock) {
-                    item.quantity = sizeData.stock;
-                } else if (item.quantity === 0 && sizeData.stock > 1) {
-                    item.quantity = 1;
-                }
-
-                item.totalProductPrice =
-                    (item.offerPrice -
-                        (item.offerPrice *
-                            (item.productId?.offer?.offer_value
-                                ? item.productId?.offer?.offer_value
-                                : 0)) /
-                            100) *
-                    item.quantity;
-                item.discount =
-                    ((item.price - item.offerPrice) / item.price) * 100 +
-                    (item.productId?.offer?.offer_value
-                        ? item.productId?.offer?.offer_value
-                        : 0);
-            }
+            const offerValue = Number(product.offer?.offer_value) || 0;
+            item.price = product.price;
+            item.offerPrice = product.offerPrice;
+            item.totalProductPrice = lineTotalOf(product, item.quantity);
+            item.discount =
+                (product.price
+                    ? ((product.price - product.offerPrice) / product.price) *
+                      100
+                    : 0) + offerValue;
+            return true;
         });
 
-        const totalCartPrice = filtered.reduce((total, item) => {
-            return total + item.totalProductPrice;
-        }, 0);
+        const totalCartPrice = roundMoney(
+            filtered.reduce((total, item) => total + item.totalProductPrice, 0),
+        );
 
         res.status(200).json({
             success: true,
@@ -100,12 +105,14 @@ const checkStockAvailability = async (req, res) => {
         const { order_items } = req.body;
 
         for (const item of order_items) {
-            const product = await findOrderableProduct(item.productId._id);
+            const product = await findOrderableProduct(
+                item.productId?._id ?? item.productId,
+            );
 
-            if (!product) {
+            if (!isOrderable(product)) {
                 return res.status(400).json({
                     success: false,
-                    message: `The product ${item.productId.name} is no longer available.`,
+                    message: `The product ${item.productId?.name ?? ''} is no longer available.`,
                 });
             }
 
@@ -133,216 +140,202 @@ const checkStockAvailability = async (req, res) => {
         });
     }
 };
-//cerate an order...
+
+// Places an order. The browser says only what to buy (product, size and
+// quantity), where to send it, how to pay and which coupon to use; every
+// price, discount and total is worked out here from the products as they
+// are now. For RazorPay the order waits for its payment: the response
+// carries what Checkout needs, and only Razorpay's confirmation marks it
+// paid (Helper/paymentHelpers.js).
 const createOrder = async (req, res) => {
     try {
+        const userId = req.user;
         const {
-            userId,
-            order_items,
-            address,
+            items,
+            address_id,
             payment_method,
-            payment_status,
-            subtotal,
-            total_discount,
-            coupon_discount,
-            total_price_with_discount,
-            shipping_fee,
-            coupon,
+            coupon: couponCode,
+            expected_total,
         } = req.body;
 
-        const discountAmount = (subtotal * total_discount) / 100;
-        const calculatedTotal = subtotal - discountAmount + shipping_fee;
-
-        if (total_price_with_discount === 0) {
-            return res.status(400).json({
-                success: false,
-                message: 'Cannot place the order',
-            });
+        if (!PAYMENT_METHODS.includes(payment_method)) {
+            throw new HttpError(400, 'Choose a payment method');
         }
-
-        for (const item of order_items) {
-            const product = await findOrderableProduct(item.productId._id);
-
-            if (!product) {
-                return res.status(400).json({
-                    success: false,
-                    message: `The product ${item.productId.name} is no longer available.`,
-                });
-            }
-
-            const currentProduct = product.sizes.find(
-                (s) => s.size === item.size,
+        if (payment_method === 'RazorPay' && !razorpay.isConfigured()) {
+            throw new HttpError(
+                503,
+                'Online payment is not available right now. Please choose another payment method.',
             );
-            if (currentProduct && currentProduct.stock < item.quantity) {
-                return res.status(400).json({
-                    success: false,
-                    message: `Currently, the quantity of ${product.name} for size ${item.size} is out of stock!`,
-                });
-            }
         }
 
+        const address = mongoose.isValidObjectId(address_id)
+            ? await Address.findOne({ _id: address_id, user: userId }).lean()
+            : null;
+        if (!address) {
+            throw new HttpError(400, 'Choose a delivery address');
+        }
+
+        const { lines, subtotal, productSavings } = await priceItems(items);
+        const applied = couponCode
+            ? await evaluateCoupon({ code: couponCode, userId, subtotal })
+            : null;
+        const couponDiscount = applied?.discountAmount ?? 0;
+        const total = roundMoney(subtotal - couponDiscount + SHIPPING_FEE);
+
+        if (total <= 0) {
+            throw new HttpError(400, 'Cannot place the order');
+        }
+        // The customer agreed to the total the checkout showed. If it changed
+        // since (an offer ended, a price was edited), they see it first.
         if (
-            payment_method === 'Cash on Delivery' &&
-            total_price_with_discount > 1200
+            expected_total !== undefined &&
+            !(Math.abs(Number(expected_total) - total) < 0.01)
         ) {
-            return res.status(400).json({
-                sucess: false,
-                message: 'COD is not availble for above 1200 Rs',
+            return res.status(409).json({
+                success: false,
+                code: 'PRICE_CHANGED',
+                message:
+                    'Prices in your cart have changed. Please check your order and try again.',
+                total,
             });
         }
-
-        // Check if payment method is wallet...
-        if (payment_method === 'Wallet') {
-            const wallet = await Wallet.findOne({ user: userId });
-            if (!wallet || wallet.balance < total_price_with_discount) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Insufficient wallet balance',
-                });
-            }
+        if (payment_method === 'Cash on Delivery' && total > COD_LIMIT) {
+            throw new HttpError(
+                400,
+                `Cash on delivery is available for orders up to ₹${COD_LIMIT}`,
+            );
         }
 
-        // Wallet orders are paid from the wallet below; cash on delivery is
-        // paid when an item is delivered (see Admin/orderController.js).
-        // Only a RazorPay checkout says whether its payment went through.
-        const paymentStatus = {
-            Wallet: 'Paid',
-            'Cash on Delivery': 'Pending',
-            RazorPay: payment_status === 'Paid' ? 'Paid' : 'Failed',
-        }[payment_method];
-
-        const products = order_items.map((item) => {
-            const discountedPrice =
-                item.offerPrice -
-                (item.offerPrice *
-                    (item.productId?.offer?.offer_value
-                        ? item.productId.offer.offer_value
-                        : 0)) /
-                    100;
-            return {
-                product: item.productId,
-                quantity: item.quantity,
-                price: discountedPrice,
-                selectedSize: item.size,
-                discount: item.discount,
-                totalProductPrice: (discountedPrice * item.quantity).toFixed(0),
-                order_status: 'pending',
-                size: item.size,
-            };
-        });
-
-        const order = await Order.create({
+        const orderData = {
+            _id: new mongoose.Types.ObjectId(),
+            order_id: Order.newOrderNumber(),
             userId,
-            order_items: products,
+            order_items: lines.map((line) => ({
+                product: line.product._id,
+                selectedSize: line.size,
+                quantity: line.quantity,
+                price: line.unitPrice,
+                totalProductPrice: line.total,
+                order_status: 'pending',
+            })),
             total_amount: subtotal,
-            shipping_address: address,
-            payment_method: payment_method,
-            payment_status: paymentStatus,
-            total_discount,
-            coupon_discount,
-            total_price_with_discount,
-            shipping_fee,
-            coupon,
+            // A copy, so later edits to the saved address don't change it.
+            shipping_address: {
+                name: address.name,
+                phone: address.phone,
+                alternatePhone: address.alternatePhone,
+                address: address.address,
+                landmark: address.landmark,
+                city: address.city,
+                district: address.district,
+                state: address.state,
+                pincode: address.pincode,
+            },
+            payment_method,
+            // Wallet orders are paid from the wallet below; cash on delivery
+            // when an item is delivered (Admin/orderController.js); RazorPay
+            // when Razorpay confirms the payment.
+            payment_status: payment_method === 'Wallet' ? 'Paid' : 'Pending',
+            total_discount: roundMoney(productSavings + couponDiscount),
+            coupon_discount: couponDiscount,
+            total_price_with_discount: total,
+            shipping_fee: SHIPPING_FEE,
+            coupon: applied ? applied.coupon.code : null,
+        };
+
+        // A network call, so before the transaction (which may be retried).
+        // If the transaction then fails, the Razorpay order is simply never
+        // paid.
+        let razorpayOrder = null;
+        if (payment_method === 'RazorPay') {
+            try {
+                razorpayOrder = await razorpay.createOrder({
+                    amount: toPaise(total),
+                    receipt: orderData.order_id,
+                    notes: { purpose: 'order', order_id: orderData.order_id },
+                });
+            } catch (err) {
+                console.error('Razorpay order creation failed:', err.message);
+                throw new HttpError(
+                    502,
+                    "Couldn't start the payment. Please try again.",
+                );
+            }
+            orderData.razorpay_order_id = razorpayOrder.id;
+        }
+
+        // The order, stock, cart, wallet, coupon and payment record change
+        // together: if any step fails (e.g. a size sold out a moment ago),
+        // none of them do.
+        const { order, payment } = await runInTransaction(async () => {
+            const order = await Order.create(orderData);
+            await takeStock(lines);
+            await removeFromCart(userId, lines);
+
+            if (payment_method === 'Wallet') {
+                // Only while the balance covers it, so two orders at once
+                // can't take the wallet below zero.
+                const charged = await Wallet.updateOne(
+                    { user: userId, balance: { $gte: total } },
+                    {
+                        $inc: { balance: -total },
+                        $push: {
+                            transactions: {
+                                order_id: order._id,
+                                transaction_date: new Date(),
+                                transaction_type: 'debit',
+                                transaction_status: 'completed',
+                                amount: total,
+                            },
+                        },
+                    },
+                );
+                if (charged.modifiedCount !== 1) {
+                    throw new HttpError(400, 'Insufficient wallet balance');
+                }
+            }
+
+            if (applied) {
+                await countCouponUse(applied.coupon.code, userId);
+            }
+
+            const payment = razorpayOrder
+                ? await Payment.create(
+                      newPayment({
+                          user: userId,
+                          purpose: 'order',
+                          order: order._id,
+                          razorpayOrder,
+                      }),
+                  )
+                : null;
+            return { order, payment };
         });
 
-        // Update product stock
-        for (const item of order_items) {
-            await Product.findOneAndUpdate(
-                {
-                    _id: item.productId._id,
-                    'sizes.size': item.size,
-                },
-                {
-                    $inc: {
-                        'sizes.$.stock': -item.quantity,
-                        totalStock: -item.quantity,
-                    },
-                },
-            );
-        }
-
-        // Update cart
-        await Cart.findOneAndUpdate(
-            { userId },
-            {
-                $pull: {
-                    products: {
-                        $or: order_items.map((orderItem) => ({
-                            productId: orderItem.productId._id,
-                            size: orderItem.size,
-                        })),
-                    },
-                },
-            },
-        );
-
-        const updatedCart = await Cart.findOne({ userId });
-        if (updatedCart) {
-            const newTotalCartPrice = updatedCart.products.reduce(
-                (total, item) => total + item.totalProductPrice,
-                0,
-            );
-            await Cart.findOneAndUpdate(
-                { userId },
-                { totalCartPrice: newTotalCartPrice },
-            );
-        }
-
-        if (payment_method === 'Wallet') {
-            await Wallet.findOneAndUpdate(
-                { user: userId },
-                {
-                    $inc: { balance: -total_price_with_discount },
-                    $push: {
-                        transactions: {
-                            order_id: order._id,
-                            transaction_date: new Date(),
-                            transaction_type: 'debit',
-                            transaction_status: 'completed',
-                            amount: total_price_with_discount,
-                        },
-                    },
-                },
-            );
-        }
-
-        if (coupon) {
-            await Coupon.findOneAndUpdate(
-                {
-                    code: coupon,
-                    'users_applied.user': { $ne: userId },
-                },
-                {
-                    $push: {
-                        users_applied: {
-                            user: userId,
-                            used_count: 1,
-                        },
-                    },
-                },
-            );
-
-            await Coupon.findOneAndUpdate(
-                {
-                    code: coupon,
-                    'users_applied.user': userId,
-                },
-                {
-                    $inc: {
-                        'users_applied.$.used_count': 1,
-                    },
-                },
-            );
-        }
-        return res
-            .status(201)
-            .json({ order, success: true, message: 'Order Placed' });
+        return res.status(201).json({
+            success: true,
+            message: payment
+                ? 'Order placed, waiting for payment'
+                : 'Order Placed',
+            order,
+            payment: payment
+                ? await checkoutOptions(payment, {
+                      description: `Order ${order.order_id}`,
+                      name: address.name,
+                      contact: address.phone,
+                  })
+                : null,
+        });
     } catch (error) {
+        if (error instanceof HttpError) {
+            return res
+                .status(error.status)
+                .json({ success: false, message: error.message });
+        }
         console.error(error);
         return res.status(500).json({
             success: false,
             message: 'Failed to place order',
-            error: error.message,
         });
     }
 };
@@ -471,39 +464,40 @@ const cancelOrder = async (req, res) => {
                 message: 'Cannot cancel shipped or delivered products',
             });
         }
-        if (order.payment_status === 'Failed') {
-            return res.status(400).json({
-                success: false,
-                message:
-                    'Cannot cancel the order because the payment has failed.',
-            });
-        }
+        // An unpaid RazorPay order can be cancelled too: nothing was paid,
+        // so nothing is refunded, and its stock goes back. If the payment
+        // still arrives, Helper/paymentHelpers.js refunds the item then.
 
         // Decided before the item changes: see hasPaidForItem.
         const refundAmount = hasPaidForItem(order, orderItem)
             ? getRefundAmount(order, orderItem)
             : 0;
 
-        // Only cancel if nobody (e.g. the admin) changed the item or the
-        // payment status meanwhile, so the stock and refund go back once.
-        const cancelled = await updateOrderItemIf(
-            orderId,
-            productId,
-            { order_status: 'pending' },
-            { 'order_items.$.order_status': 'cancelled' },
-            { payment_status: order.payment_status },
-        );
+        // The status, stock and refund change together, or not at all.
+        const cancelled = await runInTransaction(async () => {
+            // Only cancel if nobody (e.g. the admin) changed the item or the
+            // payment status meanwhile, so the stock and refund go back once.
+            const changed = await updateOrderItemIf(
+                orderId,
+                productId,
+                { order_status: 'pending' },
+                { 'order_items.$.order_status': 'cancelled' },
+                { payment_status: order.payment_status },
+            );
+            if (!changed) return false;
+
+            await restockItem(orderItem);
+            if (refundAmount > 0) {
+                await refundToWallet(order, refundAmount);
+            }
+            return true;
+        });
         if (!cancelled) {
             return res.status(409).json({
                 success: false,
                 message:
                     'This product was just updated. Refresh and try again.',
             });
-        }
-
-        await restockItem(orderItem);
-        if (refundAmount > 0) {
-            await refundToWallet(order, refundAmount);
         }
 
         res.status(200).json({
@@ -600,82 +594,6 @@ const returnRequest = async (req, res) => {
     }
 };
 
-// Called by the customer's browser after a retried RazorPay payment for an
-// order whose first payment failed went through.
-const failedPaymet = async (req, res) => {
-    try {
-        const { orderId, status } = req.body;
-
-        // The only change allowed here is Failed -> Paid.
-        if (status !== 'Paid') {
-            return res.status(400).json({
-                success: false,
-                message: 'Invalid payment status',
-            });
-        }
-
-        const existing = await Order.findById(orderId);
-        if (!existing || !isOrderOwner(req, existing)) {
-            return res.status(404).json({
-                success: false,
-                message: 'Order not found',
-            });
-        }
-        // Atomic, so the refund below runs once even if this is called twice.
-        const order = await Order.findOneAndUpdate(
-            { _id: orderId, payment_status: 'Failed' },
-            { $set: { payment_status: 'Paid' } },
-            { returnDocument: 'after' },
-        );
-        if (!order) {
-            const latest = await Order.findById(orderId);
-            if (latest?.payment_status === 'Paid') {
-                return res.status(200).json({
-                    success: true,
-                    message: 'Order is already paid',
-                    order: latest,
-                });
-            }
-            return res.status(400).json({
-                success: false,
-                message: 'This order has no failed payment to retry',
-            });
-        }
-
-        // The admin may have cancelled items while the payment had failed.
-        // Nothing was refunded then, but the customer has just paid the full
-        // order amount, so credit those items back to their wallet.
-        const cancelledItems = order.order_items.filter(
-            (item) => item.order_status === 'cancelled',
-        );
-        if (cancelledItems.length > 0) {
-            const refundAmount =
-                cancelledItems.length === order.order_items.length
-                    ? order.total_price_with_discount // nothing will ship
-                    : cancelledItems.reduce(
-                          (sum, item) => sum + getRefundAmount(order, item),
-                          0,
-                      );
-            if (refundAmount > 0) {
-                await refundToWallet(order, refundAmount);
-            }
-        }
-
-        res.status(200).json({
-            success: true,
-            message: 'Order payment updated',
-            order,
-        });
-    } catch (error) {
-        console.error('Error updating payment status:', error);
-        res.status(500).json({
-            success: false,
-            message: 'Failed to update the payment status',
-            error: error.message,
-        });
-    }
-};
-
 module.exports = {
     createOrder,
     getCheckoutCartItems,
@@ -683,6 +601,5 @@ module.exports = {
     getOrderById,
     cancelOrder,
     returnRequest,
-    failedPaymet,
     checkStockAvailability,
 };

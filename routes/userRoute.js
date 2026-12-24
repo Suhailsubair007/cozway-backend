@@ -15,6 +15,7 @@ const couponController = require('../controller/User/couponController');
 const bannerController = require('../controller/User/bannerController');
 const offerController = require('../controller/User/offerController');
 const reviewController = require('../controller/User/reviewController');
+const paymentController = require('../controller/User/paymentController');
 
 //Middleware for the Authorisation...
 // verifyUser: logged in, account not blocked; sets req.user to the customer's id.
@@ -28,6 +29,7 @@ const {
     passwordLimiter,
     refreshLimiter,
     contactLimiter,
+    paymentLimiter,
 } = require('../middleware/rateLimiter');
 
 //LOGIN AND SIGNUP ROUTES
@@ -212,6 +214,7 @@ router.post(
     '/order',
     verifyUser,
     ownUser('body', 'userId'),
+    paymentLimiter,
     orderController.createOrder,
 );
 router.get(
@@ -231,7 +234,6 @@ router.post(
     verifyUser,
     orderController.returnRequest,
 );
-router.post('/order/retry', verifyUser, orderController.failedPaymet);
 router.post(
     '/check-stock',
     verifyUser,
@@ -276,13 +278,28 @@ router.get(
     wishlistController.getWishlishProductCount,
 );
 
-//WALLET RELATED ROUTES
+//RAZORPAY PAYMENTS (Helper/paymentHelpers.js). Only the server decides a
+//payment is paid: from Razorpay's signature and API, or its webhook
+//(POST /api/payments/razorpay/webhook, in app.js).
 router.post(
-    '/wallet',
+    '/payments/razorpay/order/:orderId',
     verifyUser,
-    ownUser('body', 'userId'),
-    walletController.addAmountToWallet,
+    paymentLimiter,
+    paymentController.startOrderPayment,
 );
+router.post(
+    '/payments/razorpay/wallet',
+    verifyUser,
+    paymentLimiter,
+    paymentController.startWalletTopup,
+);
+router.post(
+    '/payments/razorpay/verify',
+    verifyUser,
+    paymentController.verifyPayment,
+);
+
+//WALLET RELATED ROUTES. Money is added through Razorpay (above).
 router.get(
     '/wallet',
     verifyUser,
