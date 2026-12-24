@@ -46,6 +46,11 @@ const userSchema = new mongoose.Schema(
             type: String,
             unique: true,
         },
+        // Cloudinary URL of the customer's photo; unset when they have none.
+        profileImage: {
+            type: String,
+            trim: true,
+        },
     },
     { timestamps: true },
 );

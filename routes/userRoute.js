@@ -14,6 +14,7 @@ const walletController = require('../controller/User/walletController');
 const couponController = require('../controller/User/couponController');
 const bannerController = require('../controller/User/bannerController');
 const offerController = require('../controller/User/offerController');
+const reviewController = require('../controller/User/reviewController');
 
 //Middleware for the Authorisation...
 // verifyUser: logged in, account not blocked; sets req.user to the customer's id.
@@ -54,6 +55,12 @@ router.get(
     ownUser('params', 'id'),
     profileController.getUserData,
 );
+router.put('/profile/photo', verifyUser, profileController.updateProfileImage);
+router.delete(
+    '/profile/photo',
+    verifyUser,
+    profileController.removeProfileImage,
+);
 router.post(
     '/update_password',
     verifyUser,
@@ -83,6 +90,16 @@ router.get('/formal', productController.fetchFormalShirts);
 router.get('/active', verifyUser, productController.fetchActiveProduct);
 router.get('/product/:id', verifyUser, productController.fetchProductById);
 router.get('/related/:id', verifyUser, productController.fetchRelatedProducts);
+
+//PRODUCT REVIEWS: anyone signed in can read them; only customers who
+//received the shirt can write one (checked in the controller).
+router.get(
+    '/reviews/:productId',
+    verifyUser,
+    reviewController.getProductReviews,
+);
+router.post('/reviews/:productId', verifyUser, reviewController.saveReview);
+router.delete('/reviews/:productId', verifyUser, reviewController.deleteReview);
 
 //CATEGORY ROUTES FOR FETC THE CATEGORY DYNAMICALLY...
 router.get(

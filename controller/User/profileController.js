@@ -68,11 +68,82 @@ const getUserData = async (req, res) => {
                 name: user.name,
                 email: user.email,
                 phone: user.phone,
+                profileImage: user.profileImage ?? null,
             },
         });
     } catch (error) {
         console.error('Error retrieving user data:', error);
         res.status(500).json({ success: false, message: 'Server error' });
+    }
+};
+
+// Profile photos are uploaded from the browser to the store's Cloudinary
+// account; only URLs from that account are accepted.
+const PROFILE_IMAGE_URL =
+    /^https:\/\/res\.cloudinary\.com\/dupo7yv88\/image\/upload\/[^\s?#]+$/;
+const PROFILE_IMAGE_URL_MAX = 500;
+
+// PUT /profile/photo { imageUrl }: sets the logged-in customer's photo.
+const updateProfileImage = async (req, res) => {
+    const imageUrl =
+        typeof req.body?.imageUrl === 'string' ? req.body.imageUrl.trim() : '';
+
+    if (
+        !imageUrl ||
+        imageUrl.length > PROFILE_IMAGE_URL_MAX ||
+        !PROFILE_IMAGE_URL.test(imageUrl)
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: 'Upload your photo again and then save it.',
+        });
+    }
+
+    try {
+        const user = await User.findByIdAndUpdate(
+            req.user,
+            { profileImage: imageUrl },
+            { returnDocument: 'after' },
+        );
+        if (!user) {
+            return res
+                .status(404)
+                .json({ success: false, message: 'User not found' });
+        }
+        return res.status(200).json({
+            success: true,
+            message: 'Profile photo updated',
+            profileImage: user.profileImage,
+        });
+    } catch (error) {
+        console.error('Error updating profile photo:', error);
+        return res
+            .status(500)
+            .json({ success: false, message: 'Server error' });
+    }
+};
+
+// DELETE /profile/photo: removes the logged-in customer's photo.
+const removeProfileImage = async (req, res) => {
+    try {
+        const user = await User.findByIdAndUpdate(req.user, {
+            $unset: { profileImage: 1 },
+        });
+        if (!user) {
+            return res
+                .status(404)
+                .json({ success: false, message: 'User not found' });
+        }
+        return res.status(200).json({
+            success: true,
+            message: 'Profile photo removed',
+            profileImage: null,
+        });
+    } catch (error) {
+        console.error('Error removing profile photo:', error);
+        return res
+            .status(500)
+            .json({ success: false, message: 'Server error' });
     }
 };
 
@@ -528,6 +599,8 @@ const OrderInvoice = async (req, res) => {
 module.exports = {
     updateProfile,
     getUserData,
+    updateProfileImage,
+    removeProfileImage,
     changePassword,
     OrderInvoice,
 };

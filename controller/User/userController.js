@@ -9,6 +9,7 @@ const { genarateAccesTockenUser } = require('../../utils/genarateAccesTocken');
 const {
     genarateRefreshTockenUser,
 } = require('../../utils/genarateRefreshTocken');
+const { createEmptyWallet } = require('../../Helper/walletHelpers');
 
 const verifyGoogleToken = async (credential) => {
     const ticket = await client.verifyIdToken({
@@ -59,6 +60,7 @@ const registerUser = async (req, res) => {
         });
 
         await newUser.save();
+        await createEmptyWallet(newUser._id);
         // Log the new user straight in, the same way login does.
         genarateAccesTockenUser(res, newUser._id);
         genarateRefreshTockenUser(res, newUser._id);
@@ -108,6 +110,7 @@ const login = async (req, res) => {
                     name: finduser.name,
                     email: finduser.email,
                     id: finduser._id,
+                    profileImage: finduser.profileImage ?? null,
                 },
             });
         } else {
@@ -238,6 +241,7 @@ const googleSignIn = async (req, res) => {
             });
 
             await user.save();
+            await createEmptyWallet(user._id);
         }
         genarateAccesTockenUser(res, user._id);
         genarateRefreshTockenUser(res, user._id);
@@ -248,6 +252,7 @@ const googleSignIn = async (req, res) => {
                 name: user.name,
                 email: user.email,
                 id: user._id,
+                profileImage: user.profileImage ?? null,
             },
         });
     } catch (error) {
@@ -281,6 +286,7 @@ const googleLoginUser = async (req, res) => {
                 googleId,
             });
             await user.save();
+            await createEmptyWallet(user._id);
         }
 
         genarateAccesTockenUser(res, user._id);
@@ -292,6 +298,7 @@ const googleLoginUser = async (req, res) => {
                 name: user.name,
                 email: user.email,
                 id: user._id,
+                profileImage: user.profileImage ?? null,
             },
         });
     } catch (error) {
