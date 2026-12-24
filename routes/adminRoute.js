@@ -9,6 +9,7 @@ const offerController = require('../controller/Admin/offerController');
 const couponController = require('../controller/Admin/couponController');
 const salesController = require('../controller/Admin/salesController');
 const bannerController = require('../controller/Admin/bannerController');
+const paymentController = require('../controller/Admin/paymentController');
 
 //MIddleware for admin authorization...
 const verifyAdmin = require('../middleware/adminAuth');
@@ -85,6 +86,24 @@ router.post(
     '/orders/:orderId/return-response',
     verifyAdmin,
     orderController.responseToReturnRequest,
+);
+
+//Razorpay payments: order payments and wallet top-ups.
+router.get('/payments', verifyAdmin, paymentController.getPayments);
+router.get(
+    '/payments/summary',
+    verifyAdmin,
+    paymentController.getPaymentSummary,
+);
+router.get(
+    '/payments/:paymentId',
+    verifyAdmin,
+    paymentController.getPaymentById,
+);
+router.post(
+    '/payments/:paymentId/sync',
+    verifyAdmin,
+    paymentController.syncPayment,
 );
 
 //OFFER related API end points...

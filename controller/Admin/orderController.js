@@ -1,4 +1,5 @@
 const Order = require('../../model/order');
+const Payment = require('../../model/Payment');
 const {
     updateOrderItemIf,
     hasPaidForItem,
@@ -172,10 +173,18 @@ const getOrderById = async (req, res) => {
                 .json({ success: false, message: 'Order not found' });
         }
 
+        // RazorPay orders: the payment record, for the Payments page link.
+        const payment = await Payment.findOne({ order: order._id })
+            .select(
+                'status method razorpay_order_id razorpay_payment_id paid_at expires_at failure_reason',
+            )
+            .lean();
+
         res.status(200).json({
             success: true,
             message: 'Order fetched...',
             order,
+            payment,
         });
     } catch (error) {
         console.error('Error fetching order:', error);
