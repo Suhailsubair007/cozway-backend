@@ -1,6 +1,7 @@
 const Wishlist = require('../../model/Wishlist');
 const Cart = require('../../model/cart');
 const Product = require('../../model/Product');
+const { runInTransaction } = require('../../utils/transaction');
 
 const AddItemToWishlist = async (req, res) => {
     try {
@@ -172,59 +173,68 @@ const moveToCart = async (req, res) => {
             });
         }
 
-        wishlist.items.splice(itemIndex, 1);
-        await wishlist.save();
+        // Leaves the wishlist and lands in the cart together, or neither.
+        // The cart is read inside, so a retried transaction starts afresh.
+        const cart = await runInTransaction(async () => {
+            await Wishlist.updateOne(
+                { user: userId },
+                { $pull: { items: { product: productId } } },
+            );
 
-        let cart = await Cart.findOne({ userId: userId });
-        if (!cart) {
-            cart = new Cart({
-                userId: userId,
-                products: [],
-            });
-        }
-
-        let existingCartItem = cart.products.find(
-            (item) =>
-                item.productId.toString() === productId && item.size === size,
-        );
-
-        if (existingCartItem) {
-            existingCartItem.quantity += 1;
-            existingCartItem.totalProductPrice =
-                existingCartItem.quantity *
-                (existingCartItem.offerPrice || existingCartItem.price);
-        } else {
-            const newCartItem = {
-                productId: product._id,
-                size: size,
-                stock: product.sizes.find((s) => s.size === size)?.stock || 0,
-                price: product.price,
-                offerPrice: product.offerPrice,
-                quantity: 1,
-                totalProductPrice: product.offerPrice || product.price,
-            };
-
-            if (
-                newCartItem.offerPrice &&
-                newCartItem.offerPrice < newCartItem.price
-            ) {
-                newCartItem.discount =
-                    ((newCartItem.price - newCartItem.offerPrice) /
-                        newCartItem.price) *
-                    100;
-            } else {
-                newCartItem.discount = 0;
+            let cart = await Cart.findOne({ userId: userId });
+            if (!cart) {
+                cart = new Cart({
+                    userId: userId,
+                    products: [],
+                });
             }
 
-            cart.products.push(newCartItem);
-        }
+            let existingCartItem = cart.products.find(
+                (item) =>
+                    item.productId.toString() === productId &&
+                    item.size === size,
+            );
 
-        cart.totalCartPrice = cart.products.reduce(
-            (total, item) => total + item.totalProductPrice,
-            0,
-        );
+            if (existingCartItem) {
+                existingCartItem.quantity += 1;
+                existingCartItem.totalProductPrice =
+                    existingCartItem.quantity *
+                    (existingCartItem.offerPrice || existingCartItem.price);
+            } else {
+                const newCartItem = {
+                    productId: product._id,
+                    size: size,
+                    stock:
+                        product.sizes.find((s) => s.size === size)?.stock || 0,
+                    price: product.price,
+                    offerPrice: product.offerPrice,
+                    quantity: 1,
+                    totalProductPrice: product.offerPrice || product.price,
+                };
 
-        await cart.save();
+                if (
+                    newCartItem.offerPrice &&
+                    newCartItem.offerPrice < newCartItem.price
+                ) {
+                    newCartItem.discount =
+                        ((newCartItem.price - newCartItem.offerPrice) /
+                            newCartItem.price) *
+                        100;
+                } else {
+                    newCartItem.discount = 0;
+                }
+
+                cart.products.push(newCartItem);
+            }
+
+            cart.totalCartPrice = cart.products.reduce(
+                (total, item) => total + item.totalProductPrice,
+                0,
+            );
+
+            await cart.save();
+            return cart;
+        });
 
         res.status(200).json({
             success: true,

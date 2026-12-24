@@ -1,6 +1,7 @@
 const User = require('../../model/User');
 const Wallet = require('../../model/Wallet');
 const mongoose = require('mongoose');
+const { runInTransaction, HttpError } = require('../../utils/transaction');
 
 //GET - ge the referal code to display it in the user side..
 const getReferralCode = async (req, res) => {
@@ -90,61 +91,58 @@ const applyReferralCode = async (req, res) => {
                 message: 'Referred user not found',
             });
         }
-
-        let userWallet = await Wallet.findOne({ user: user._id });
-        let referredWallet = await Wallet.findOne({ user: referredUser._id });
-
-        if (!userWallet) {
-            userWallet = new Wallet({
-                user: userId,
-                balance: 0,
-                transactions: [],
+        if (referredUser._id.equals(user._id)) {
+            return res.status(400).json({
+                message: "You can't use your own referral code.",
             });
-        }
-        if (!referredWallet) {
-            referredWallet = new Wallet({
-                user: referredUser._id,
-                balance: 0,
-                transactions: [],
-            });
-        }
-
-        if (user.hasSeen === false) {
-            user.hasSeen = true;
-            await user.save();
         }
 
         const transactionAmount = 200;
+        // Credits a wallet in one update (creating it if needed), so a
+        // retried transaction can't credit it twice.
+        const credit = (walletUserId) =>
+            Wallet.updateOne(
+                { user: walletUserId },
+                {
+                    $inc: { balance: transactionAmount },
+                    $push: {
+                        transactions: {
+                            transaction_date: new Date(),
+                            transaction_type: 'credit',
+                            transaction_status: 'completed',
+                            amount: transactionAmount,
+                        },
+                    },
+                },
+                { upsert: true },
+            );
 
-        const transactionDate = new Date();
-        const userTransaction = {
-            transaction_date: transactionDate,
-            transaction_type: 'credit',
-            transaction_status: 'completed',
-            amount: transactionAmount,
-        };
+        // Both credits happen together, and only once per customer: the
+        // referral offer is used up (hasSeen) in the same transaction.
+        await runInTransaction(async () => {
+            const claimed = await User.updateOne(
+                { _id: user._id, hasSeen: false },
+                { $set: { hasSeen: true } },
+            );
+            if (claimed.modifiedCount !== 1) {
+                throw new HttpError(
+                    400,
+                    'The referral offer has already been used.',
+                );
+            }
+            await credit(user._id);
+            await credit(referredUser._id);
+        });
 
-        const referredTransaction = {
-            transaction_date: transactionDate,
-            transaction_type: 'credit',
-            transaction_status: 'completed',
-            amount: transactionAmount,
-        };
-
-        userWallet.balance += transactionAmount;
-        userWallet.transactions.push(userTransaction);
-        await userWallet.save();
-
-        referredWallet.balance += transactionAmount;
-        referredWallet.transactions.push(referredTransaction);
-        await referredWallet.save();
-
+        const userWallet = await Wallet.findOne({ user: user._id }).lean();
         return res.status(200).json({
             message: 'Referral code applied successfully',
-            userWalletBalance: userWallet.balance,
-            referredWalletBalance: referredWallet.balance,
+            userWalletBalance: userWallet?.balance ?? transactionAmount,
         });
     } catch (error) {
+        if (error instanceof HttpError) {
+            return res.status(error.status).json({ message: error.message });
+        }
         console.error('Error applying referral code:', error);
         return res.status(500).json({ message: 'Internal Server Error' });
     }

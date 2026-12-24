@@ -20,6 +20,7 @@ const {
     sendAuthError,
 } = require('../../utils/authSessions');
 const { createEmptyWallet } = require('../../Helper/walletHelpers');
+const { runInTransaction } = require('../../utils/transaction');
 
 const verifyGoogleToken = async (credential) => {
     const ticket = await client.verifyIdToken({
@@ -80,10 +81,13 @@ const registerUser = async (req, res) => {
             is_blocked: false,
         });
 
-        await newUser.save();
-        await createEmptyWallet(newUser._id);
-        // The code has done its job: it can't be used again.
-        await OTP.deleteMany({ email });
+        // The account, its wallet and the used-up code go together.
+        await runInTransaction(async () => {
+            await newUser.save();
+            await createEmptyWallet(newUser._id);
+            // The code has done its job: it can't be used again.
+            await OTP.deleteMany({ email });
+        });
         // Log the new user straight in, the same way login does.
         await startSession(req, res, 'user', newUser._id);
         res.status(201).json({
@@ -297,8 +301,11 @@ const googleSignIn = async (req, res) => {
                 createdAt: new Date(),
             });
 
-            await user.save();
-            await createEmptyWallet(user._id);
+            // A new account always comes with its wallet.
+            await runInTransaction(async () => {
+                await user.save();
+                await createEmptyWallet(user._id);
+            });
         }
         await startSession(req, res, 'user', user._id);
 
@@ -341,8 +348,11 @@ const googleLoginUser = async (req, res) => {
                 name,
                 googleId,
             });
-            await user.save();
-            await createEmptyWallet(user._id);
+            // A new account always comes with its wallet.
+            await runInTransaction(async () => {
+                await user.save();
+                await createEmptyWallet(user._id);
+            });
         }
 
         await startSession(req, res, 'user', user._id);
@@ -435,11 +445,17 @@ const resetPassword = async (req, res) => {
                 .status(404)
                 .json({ success: false, message: 'User not found' });
         }
-        user.password = await hashPassword(newPassword);
+        const passwordHash = await hashPassword(newPassword);
 
-        await user.save();
-        // Whoever knew the old password is signed out everywhere.
-        await endAllSessions('user', user._id);
+        // The new password and signing out everywhere go together: whoever
+        // knew the old password is signed out on every device.
+        await runInTransaction(async () => {
+            await User.updateOne(
+                { _id: user._id },
+                { $set: { password: passwordHash } },
+            );
+            await endAllSessions('user', user._id);
+        });
         res.clearCookie(RESET_COOKIE, resetCookieOptions);
         res.status(200).json({
             success: true,

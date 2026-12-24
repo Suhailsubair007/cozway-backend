@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Category = require('../../model/Category');
 const Product = require('../../model/Product');
 const { refreshProductOffers } = require('../../Helper/offerHelperFunctiions');
+const { runInTransaction } = require('../../utils/transaction');
 const {
     FITS,
     SLEEVES,
@@ -187,9 +188,13 @@ const addProduct = async (req, res) => {
             return res.status(400).json({ message: 'Category not found.' });
         }
 
-        const savedProduct = await new Product(data).save();
-        // Attach the category's offer, if it has one that hasn't ended.
-        await refreshProductOffers({ _id: savedProduct._id });
+        // The product is saved with its offer, or not at all.
+        const savedProduct = await runInTransaction(async () => {
+            const product = await new Product(data).save();
+            // Attach the category's offer, if it has one that hasn't ended.
+            await refreshProductOffers({ _id: product._id });
+            return product;
+        });
         res.status(201).json({
             message: 'Product added successfully!',
             product: await Product.findById(savedProduct._id),
@@ -280,14 +285,16 @@ const updateProduct = async (req, res) => {
         const categoryChanged =
             String(data.category) !== String(existingProduct.category);
         existingProduct.set(data);
-        let updatedProduct = await existingProduct.save();
 
-        // A product moved to another category loses the old category's offer
-        // and gets the new one's, unless its own offer is bigger.
-        if (categoryChanged) {
-            await refreshProductOffers({ _id: updatedProduct._id });
-            updatedProduct = await Product.findById(updatedProduct._id);
-        }
+        // The changes and the product's new offer are saved together.
+        const updatedProduct = await runInTransaction(async () => {
+            const saved = await existingProduct.save();
+            // A product moved to another category loses the old category's
+            // offer and gets the new one's, unless its own offer is bigger.
+            if (!categoryChanged) return saved;
+            await refreshProductOffers({ _id: saved._id });
+            return Product.findById(saved._id);
+        });
 
         res.status(200).json({
             message: 'Product updated successfully!',

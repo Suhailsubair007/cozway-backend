@@ -7,6 +7,7 @@ const {
     passwordProblem,
 } = require('../../utils/password');
 const { endAllSessions } = require('../../utils/authSessions');
+const { runInTransaction } = require('../../utils/transaction');
 
 // controller for update frofile details in the profile page...
 const updateProfile = async (req, res) => {
@@ -177,10 +178,16 @@ const changePassword = async (req, res) => {
                 .json({ success: false, message: weakPassword });
         }
 
-        user.password = await hashPassword(newPassword);
-        await user.save();
-        // Signed out on every other device; this one stays logged in.
-        await endAllSessions('user', user._id, req.sessionId);
+        const passwordHash = await hashPassword(newPassword);
+        // The new password and signing out every other device go together;
+        // this device stays logged in.
+        await runInTransaction(async () => {
+            await User.updateOne(
+                { _id: user._id },
+                { $set: { password: passwordHash } },
+            );
+            await endAllSessions('user', user._id, req.sessionId);
+        });
 
         return res.status(200).json({
             success: true,

@@ -9,6 +9,7 @@ const {
     removeProductOffer,
 } = require('../../Helper/offerHelperFunctiions');
 const { endOfIndiaDay, hasEnded } = require('../../utils/storeDate');
+const { runInTransaction } = require('../../utils/transaction');
 
 // Same limit as the admin form.
 const MAX_OFFER_PERCENT = 80;
@@ -124,13 +125,16 @@ const addOffer = async (req, res) => {
             });
         }
 
-        const newOffer = await Offer.create(values);
-
-        if (values.target_type === 'product') {
-            await applyProductOffer(values.target_id);
-        } else {
-            await applyCategoryOffer(values.target_id);
-        }
+        // The offer and the products it applies to change together.
+        const newOffer = await runInTransaction(async () => {
+            const offer = await Offer.create(values);
+            if (values.target_type === 'product') {
+                await applyProductOffer(values.target_id);
+            } else {
+                await applyCategoryOffer(values.target_id);
+            }
+            return offer;
+        });
 
         res.status(201).json({
             success: true,
@@ -170,20 +174,25 @@ const deleteOffer = async (req, res) => {
             });
         }
 
-        const existingOffer = await Offer.findOneAndDelete({ _id: offerId });
+        // The offer and the products it applied to change together.
+        const existingOffer = await runInTransaction(async () => {
+            const offer = await Offer.findOneAndDelete({ _id: offerId });
+            if (!offer) return null;
+
+            // Move the products to their other offer, if they have one.
+            if (offer.target_type === 'product') {
+                await removeProductOffer(offer.target_id);
+            } else if (offer.target_type === 'category') {
+                await removeCategoryOffer(offer.target_id);
+            }
+            return offer;
+        });
 
         if (!existingOffer) {
             return res.status(404).json({
                 success: false,
                 message: 'Offer not found',
             });
-        }
-
-        // Move the products to their other offer, if they have one.
-        if (existingOffer.target_type === 'product') {
-            await removeProductOffer(existingOffer.target_id);
-        } else if (existingOffer.target_type === 'category') {
-            await removeCategoryOffer(existingOffer.target_id);
         }
 
         return res.status(200).json({
