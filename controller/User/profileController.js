@@ -1,15 +1,12 @@
 const User = require('../../model/User');
-const bcrypt = require('bcrypt');
 const Order = require('../../model/order');
 const PdfPrinter = require('pdfmake');
-
-const securePassword = async (password) => {
-    try {
-        return await bcrypt.hash(password, 10);
-    } catch (error) {
-        console.error(error);
-    }
-};
+const {
+    hashPassword,
+    verifyPassword,
+    passwordProblem,
+} = require('../../utils/password');
+const { endAllSessions } = require('../../utils/authSessions');
 
 // controller for update frofile details in the profile page...
 const updateProfile = async (req, res) => {
@@ -161,7 +158,8 @@ const changePassword = async (req, res) => {
             });
         }
 
-        const isPasswordMatch = await bcrypt.compare(
+        // Google-only accounts have no password to check against.
+        const isPasswordMatch = await verifyPassword(
             currentPassword,
             user.password,
         );
@@ -172,10 +170,17 @@ const changePassword = async (req, res) => {
             });
         }
 
-        const hashedNewPassword = await securePassword(newPassword);
-        user.password = hashedNewPassword;
+        const weakPassword = passwordProblem(newPassword);
+        if (weakPassword) {
+            return res
+                .status(400)
+                .json({ success: false, message: weakPassword });
+        }
 
+        user.password = await hashPassword(newPassword);
         await user.save();
+        // Signed out on every other device; this one stays logged in.
+        await endAllSessions('user', user._id, req.sessionId);
 
         return res.status(200).json({
             success: true,

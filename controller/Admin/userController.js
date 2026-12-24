@@ -1,6 +1,7 @@
 const User = require('../../model/User');
 const Order = require('../../model/order');
 const { countedItemStages, roundMoney } = require('../../Helper/salesRules');
+const { endAllSessions } = require('../../utils/authSessions');
 
 //GET ---Get the data of the users in the admin side....
 const getCoutomers = async (req, res) => {
@@ -23,15 +24,22 @@ const updateCoustomerStatus = async (req, res) => {
     try {
         const { id } = req.params;
         const { is_blocked } = req.body;
+        if (typeof is_blocked !== 'boolean') {
+            return res
+                .status(400)
+                .json({ message: 'is_blocked must be true or false' });
+        }
 
         const updateStats = await User.findByIdAndUpdate(
             id,
             { is_blocked },
             { returnDocument: 'after' },
-        );
+        ).select('-password -googleId');
         if (!updateStats) {
             return res.status(404).json({ message: 'Product not found..' });
         }
+        // A blocked customer is signed out on every device at once.
+        if (is_blocked) await endAllSessions('user', updateStats._id);
 
         res.status(200).json(updateStats);
     } catch (error) {

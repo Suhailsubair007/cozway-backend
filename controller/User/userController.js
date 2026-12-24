@@ -1,14 +1,24 @@
 const User = require('../../model/User');
-const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const otpGenarator = require('otp-generator');
 const OTP = require('../../model/otpModel');
 const { OAuth2Client } = require('google-auth-library');
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-const { genarateAccesTockenUser } = require('../../utils/genarateAccesTocken');
+const env = require('../../config/env');
 const {
-    genarateRefreshTockenUser,
-} = require('../../utils/genarateRefreshTocken');
+    hashPassword,
+    verifyPassword,
+    needsRehash,
+    passwordProblem,
+} = require('../../utils/password');
+const {
+    startSession,
+    refreshSession,
+    endSession,
+    endAllSessions,
+    clearAuthCookies,
+    sendAuthError,
+} = require('../../utils/authSessions');
 const { createEmptyWallet } = require('../../Helper/walletHelpers');
 
 const verifyGoogleToken = async (credential) => {
@@ -26,44 +36,56 @@ const verifyGoogleToken = async (credential) => {
 // verifyResetOTP, required by resetPassword, valid for 10 minutes.
 const RESET_COOKIE = 'userResetToken';
 const RESET_MAX_AGE = 10 * 60 * 1000;
+// Accepted only as a reset proof, never as a login token.
+const RESET_TOKEN_OPTIONS = {
+    algorithm: 'HS256',
+    audience: 'cozway:password-reset',
+    issuer: 'cozway-api',
+};
 const resetCookieOptions = {
     httpOnly: true,
-    secure: process.env.NODE_ENV !== 'development',
-    sameSite: 'strict',
+    secure: env.cookies.secure,
+    sameSite: env.cookies.sameSite,
+    domain: env.cookies.domain,
 };
 
-const securePassword = async (password) => {
-    try {
-        return await bcrypt.hash(password, 10);
-    } catch (error) {
-        console.error(error);
-    }
-};
+const normalizeEmail = (email) =>
+    typeof email === 'string' ? email.trim().toLowerCase() : '';
 
 //User registration controller....
 const registerUser = async (req, res) => {
-    const { name, email, phone, password } = req.body;
+    const { name, phone, password } = req.body;
+    const email = normalizeEmail(req.body.email);
     try {
+        if (!name?.trim() || !email) {
+            return res
+                .status(400)
+                .json({ message: 'Name and email are required' });
+        }
+        const weakPassword = passwordProblem(password);
+        if (weakPassword) {
+            return res.status(400).json({ message: weakPassword });
+        }
+
         const existingUser = await User.findOne({ email });
         if (existingUser) {
             return res.status(400).json({ message: 'User already exists' });
         }
 
-        const hashedPassword = await securePassword(password);
-
         const newUser = new User({
-            name,
+            name: name.trim(),
             email,
             phone,
-            password: hashedPassword,
+            password: await hashPassword(password),
             is_blocked: false,
         });
 
         await newUser.save();
         await createEmptyWallet(newUser._id);
+        // The code has done its job: it can't be used again.
+        await OTP.deleteMany({ email });
         // Log the new user straight in, the same way login does.
-        genarateAccesTockenUser(res, newUser._id);
-        genarateRefreshTockenUser(res, newUser._id);
+        await startSession(req, res, 'user', newUser._id);
         res.status(201).json({
             message: 'User registered successfully',
             user: { name, email, id: newUser._id },
@@ -77,15 +99,23 @@ const registerUser = async (req, res) => {
 //Login user controller and setting the access and refresh tocken to the cookies..
 const login = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { password } = req.body;
+        const email = normalizeEmail(req.body.email);
         if (!email || !password) {
             return res
                 .status(400)
                 .json({ success: false, message: 'All fields required' });
         }
 
+        // The same answer, after the same bcrypt work, for an unknown email,
+        // a Google-only account and a wrong password: nothing tells a guesser
+        // which emails have accounts.
         const finduser = await User.findOne({ email });
-        if (!finduser) {
+        const passwordMatches = await verifyPassword(
+            password,
+            finduser?.password,
+        );
+        if (!passwordMatches) {
             return res
                 .status(401)
                 .json({ success: false, message: 'Invalid email or password' });
@@ -96,39 +126,66 @@ const login = async (req, res) => {
                 message: 'User is blocked. Please contact support.',
             });
         }
-        const PasswordMatching = await bcrypt.compare(
-            password,
-            finduser.password,
-        );
-        if (PasswordMatching) {
-            genarateAccesTockenUser(res, finduser._id);
-            genarateRefreshTockenUser(res, finduser._id);
-            res.status(200).json({
-                success: true,
-                message: 'User logged in successfully...',
-                user: {
-                    name: finduser.name,
-                    email: finduser.email,
-                    id: finduser._id,
-                    profileImage: finduser.profileImage ?? null,
-                },
-            });
-        } else {
-            return res
-                .status(401)
-                .json({ success: false, message: 'Invalid credentials' });
+        if (needsRehash(finduser.password)) {
+            finduser.password = await hashPassword(password);
+            await finduser.save();
         }
+
+        await startSession(req, res, 'user', finduser._id);
+        res.status(200).json({
+            success: true,
+            message: 'User logged in successfully...',
+            user: {
+                name: finduser.name,
+                email: finduser.email,
+                id: finduser._id,
+                profileImage: finduser.profileImage ?? null,
+            },
+        });
     } catch (error) {
         console.error('error', error);
         res.status(500).json({ success: false, message: 'Server error' });
     }
 };
 
-//Logout the user and clear access and refresh tocken from the cookiee..
-const UserLogout = (req, res) => {
-    res.clearCookie('userAccessTocken');
-    res.clearCookie('userRefreshTocken');
-    res.status(200).json('User logged out successfully');
+// New access token for the logged-in customer (see utils/authSessions.js).
+const refreshUserSession = async (req, res, next) => {
+    try {
+        const session = await refreshSession(req, res, 'user');
+        if (!session) {
+            clearAuthCookies(req, res, 'user');
+            return sendAuthError(res, 'SESSION_EXPIRED');
+        }
+
+        const user = await User.findById(session.subject)
+            .select('is_blocked')
+            .lean();
+        if (!user || user.is_blocked) {
+            await endAllSessions('user', session.subject);
+            clearAuthCookies(req, res, 'user');
+            return sendAuthError(
+                res,
+                user ? 'ACCOUNT_BLOCKED' : 'SESSION_EXPIRED',
+            );
+        }
+
+        res.status(200).json({ success: true });
+    } catch (error) {
+        next(error);
+    }
+};
+
+//Logout the user: ends the session and clears the cookies.
+const UserLogout = async (req, res, next) => {
+    try {
+        await endSession(req, res, 'user');
+        res.status(200).json({
+            success: true,
+            message: 'User logged out successfully',
+        });
+    } catch (error) {
+        next(error);
+    }
 };
 
 //send OTP for signup....
@@ -243,8 +300,7 @@ const googleSignIn = async (req, res) => {
             await user.save();
             await createEmptyWallet(user._id);
         }
-        genarateAccesTockenUser(res, user._id);
-        genarateRefreshTockenUser(res, user._id);
+        await startSession(req, res, 'user', user._id);
 
         return res.status(200).json({
             message: 'User successfully signed in',
@@ -289,8 +345,7 @@ const googleLoginUser = async (req, res) => {
             await createEmptyWallet(user._id);
         }
 
-        genarateAccesTockenUser(res, user._id);
-        genarateRefreshTockenUser(res, user._id);
+        await startSession(req, res, 'user', user._id);
         return res.status(200).json({
             success: true,
             message: 'Login successful',
@@ -322,8 +377,8 @@ const verifyResetOTP = async (req, res) => {
         await OTP.deleteOne({ email, otp });
         const resetToken = jwt.sign(
             { resetEmail: validOtp.email },
-            process.env.ACCESS_TOKEN_SECRET,
-            { expiresIn: RESET_MAX_AGE / 1000 },
+            env.auth.accessTokenSecret,
+            { ...RESET_TOKEN_OPTIONS, expiresIn: RESET_MAX_AGE / 1000 },
         );
         res.cookie(RESET_COOKIE, resetToken, {
             ...resetCookieOptions,
@@ -350,7 +405,12 @@ const resetPassword = async (req, res) => {
         try {
             ({ resetEmail: email } = jwt.verify(
                 req.cookies[RESET_COOKIE],
-                process.env.ACCESS_TOKEN_SECRET,
+                env.auth.accessTokenSecret,
+                {
+                    algorithms: [RESET_TOKEN_OPTIONS.algorithm],
+                    audience: RESET_TOKEN_OPTIONS.audience,
+                    issuer: RESET_TOKEN_OPTIONS.issuer,
+                },
             ));
         } catch {
             email = null;
@@ -361,6 +421,12 @@ const resetPassword = async (req, res) => {
                 message: 'Your reset session has expired. Please start again.',
             });
         }
+        const weakPassword = passwordProblem(newPassword);
+        if (weakPassword) {
+            return res
+                .status(400)
+                .json({ success: false, message: weakPassword });
+        }
 
         const user = await User.findOne({ email });
 
@@ -369,10 +435,11 @@ const resetPassword = async (req, res) => {
                 .status(404)
                 .json({ success: false, message: 'User not found' });
         }
-        const hashedPassword = await securePassword(newPassword);
-        user.password = hashedPassword;
+        user.password = await hashPassword(newPassword);
 
         await user.save();
+        // Whoever knew the old password is signed out everywhere.
+        await endAllSessions('user', user._id);
         res.clearCookie(RESET_COOKIE, resetCookieOptions);
         res.status(200).json({
             success: true,
@@ -388,6 +455,7 @@ module.exports = {
     registerUser,
     sendOTP,
     login,
+    refreshUserSession,
     UserLogout,
     googleSignIn,
     googleLoginUser,

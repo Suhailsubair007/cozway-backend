@@ -1,12 +1,26 @@
-const bcrypt = require('bcrypt');
 const Admin = require('../../model/Admin');
-const { genarateAccesTocken } = require('../../utils/genarateAccesTocken');
-const { genarateRefreshTocken } = require('../../utils/genarateRefreshTocken');
+const {
+    hashPassword,
+    verifyPassword,
+    needsRehash,
+} = require('../../utils/password');
+const {
+    startSession,
+    refreshSession,
+    endSession,
+    endAllSessions,
+    clearAuthCookies,
+    sendAuthError,
+} = require('../../utils/authSessions');
 
 // Admin login controller...
 const AdminLogin = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { password } = req.body;
+        const email =
+            typeof req.body.email === 'string'
+                ? req.body.email.trim().toLowerCase()
+                : '';
 
         if (!email || !password) {
             return res
@@ -14,15 +28,19 @@ const AdminLogin = async (req, res) => {
                 .json({ success: false, message: 'All fields are required' });
         }
 
+        // Same answer and same bcrypt work whether or not the email exists.
         const admin = await Admin.findOne({ email });
-        if (!admin || !(await bcrypt.compare(password, admin.password))) {
+        if (!(await verifyPassword(password, admin?.password))) {
             return res
                 .status(401)
                 .json({ success: false, message: 'Invalid credentials' });
         }
+        if (needsRehash(admin.password)) {
+            admin.password = await hashPassword(password);
+            await admin.save();
+        }
 
-        genarateAccesTocken(res, admin._id);
-        genarateRefreshTocken(res, admin._id);
+        await startSession(req, res, 'admin', admin._id);
 
         res.status(200).json({
             success: true,
@@ -34,18 +52,42 @@ const AdminLogin = async (req, res) => {
             },
         });
     } catch (error) {
+        console.error('Admin login failed:', error);
         res.status(500).json({ success: false, message: 'Server error' });
     }
 };
 
-//Admin Logout controller...
-const AdminLogout = (req, res) => {
-    res.clearCookie('accessToken');
-    res.clearCookie('refreshToken');
-    res.status(200).json('admin logged out successfully');
+// New access token for the logged-in admin (see utils/authSessions.js).
+const refreshAdminSession = async (req, res, next) => {
+    try {
+        const session = await refreshSession(req, res, 'admin');
+        const admin = session && (await Admin.exists({ _id: session.subject }));
+        if (!admin) {
+            if (session) await endAllSessions('admin', session.subject);
+            clearAuthCookies(req, res, 'admin');
+            return sendAuthError(res, 'SESSION_EXPIRED');
+        }
+        res.status(200).json({ success: true });
+    } catch (error) {
+        next(error);
+    }
+};
+
+//Admin Logout: ends the session and clears the cookies.
+const AdminLogout = async (req, res, next) => {
+    try {
+        await endSession(req, res, 'admin');
+        res.status(200).json({
+            success: true,
+            message: 'admin logged out successfully',
+        });
+    } catch (error) {
+        next(error);
+    }
 };
 
 module.exports = {
     AdminLogin,
+    refreshAdminSession,
     AdminLogout,
 };

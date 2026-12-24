@@ -12,10 +12,22 @@ const bannerController = require('../controller/Admin/bannerController');
 
 //MIddleware for admin authorization...
 const verifyAdmin = require('../middleware/adminAuth');
+const {
+    adminLoginLimiter,
+    refreshLimiter,
+} = require('../middleware/rateLimiter');
 
 //Admin login and logout routes..
 // (Admin accounts are created from the CLI: npm run create-admin)
-router.post('/login', adminController.AdminLogin);
+router.post('/login', adminLoginLimiter, adminController.AdminLogin);
+// The refresh-token cookie is sent only to /auth/* paths.
+router.post(
+    '/auth/refresh',
+    refreshLimiter,
+    adminController.refreshAdminSession,
+);
+router.post('/auth/logout', adminController.AdminLogout);
+// Older admin panel builds log out here; it works with the access token alone.
 router.post('/logout', adminController.AdminLogout);
 
 //Category related routes..

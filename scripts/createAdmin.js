@@ -11,16 +11,14 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const crypto = require('crypto');
-const bcrypt = require('bcrypt');
 const mongoose = require('mongoose');
 
 const connectDB = require('../config/dbConfig');
 const Admin = require('../model/Admin');
+const { hashPassword, passwordProblem } = require('../utils/password');
 
 const USAGE = 'Usage: npm run create-admin -- <email> [password]';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MIN_PASSWORD_LENGTH = 8;
-const SALT_ROUNDS = 10;
 
 const generatePassword = () => `Admin@${crypto.randomBytes(8).toString('hex')}`;
 
@@ -37,10 +35,9 @@ const createAdmin = async () => {
     }
 
     const password = passwordArg || generatePassword();
-    if (password.length < MIN_PASSWORD_LENGTH) {
-        throw new Error(
-            `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
-        );
+    const weakPassword = passwordProblem(password);
+    if (weakPassword) {
+        throw new Error(weakPassword);
     }
 
     await connectDB();
@@ -51,7 +48,7 @@ const createAdmin = async () => {
 
     await Admin.create({
         email,
-        password: await bcrypt.hash(password, SALT_ROUNDS),
+        password: await hashPassword(password),
     });
 
     console.log('\nAdmin created');

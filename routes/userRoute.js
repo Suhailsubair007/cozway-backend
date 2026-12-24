@@ -21,15 +21,33 @@ const reviewController = require('../controller/User/reviewController');
 // ownUser: the user id the request names (URL, query or body) must be req.user.
 const verifyUser = require('../middleware/userAuth');
 const ownUser = require('../middleware/ownUser');
+const {
+    loginLimiter,
+    otpSendLimiter,
+    otpVerifyLimiter,
+    passwordLimiter,
+    refreshLimiter,
+    contactLimiter,
+} = require('../middleware/rateLimiter');
 
 //LOGIN AND SIGNUP ROUTES
-router.post('/login', userController.login);
-router.post('/signup', verifyOTP, userController.registerUser);
+router.post('/login', loginLimiter, userController.login);
+router.post(
+    '/signup',
+    otpVerifyLimiter,
+    verifyOTP,
+    userController.registerUser,
+);
+router.post('/send-otp', otpSendLimiter, userController.sendOTP);
+
+//SESSION ROUTES: the refresh-token cookie is sent only to /auth/* paths.
+router.post('/auth/refresh', refreshLimiter, userController.refreshUserSession);
+router.post('/auth/logout', userController.UserLogout);
+// Older storefront builds log out here; it works with the access token alone.
 router.post('/logout', userController.UserLogout);
-router.post('/send-otp', userController.sendOTP);
 
 //CONTACT FORM (public)
-router.post('/contact', contactController.sendContactMessage);
+router.post('/contact', contactLimiter, contactController.sendContactMessage);
 
 //REFERAL OFFER ROUTES...
 router.get('/refferalCode', verifyUser, offerController.getReferralCode);
@@ -64,6 +82,7 @@ router.delete(
 router.post(
     '/update_password',
     verifyUser,
+    passwordLimiter,
     profileController.changePassword,
 );
 router.post(
@@ -74,13 +93,18 @@ router.post(
 );
 
 //FORGOT PASSWORD RELATED ROUTES
-router.post('/reset', userController.sendOTPForPasswordReset);
-router.post('/reset-password', userController.resetPassword);
-router.post('/verify', verifyOTP, userController.verifyResetOTP);
+router.post('/reset', otpSendLimiter, userController.sendOTPForPasswordReset);
+router.post('/reset-password', passwordLimiter, userController.resetPassword);
+router.post(
+    '/verify',
+    otpVerifyLimiter,
+    verifyOTP,
+    userController.verifyResetOTP,
+);
 
 //GOOGLE LOGIN ROUTES
-router.post('/auth/google-signup', userController.googleSignIn);
-router.post('/auth/google-login', userController.googleLoginUser);
+router.post('/auth/google-signup', loginLimiter, userController.googleSignIn);
+router.post('/auth/google-login', loginLimiter, userController.googleLoginUser);
 
 //PRODUCT RELAED ROUTES TO GET PRODUCTS BASED ON RELATED PRODUCT ,ACTIVE PRODUCTS...
 router.get('/advanced-search', verifyUser, productController.advancedSearch);
