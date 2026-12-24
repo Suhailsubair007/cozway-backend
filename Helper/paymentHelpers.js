@@ -215,9 +215,12 @@ const capture = async (payment, razorpayPayment) => {
 };
 
 // Brings a Payment in line with a payment Razorpay reports for its order
-// (fetched from the API, or in a verified webhook). Returns 'paid', 'failed',
-// 'mismatch', or Razorpay's status when there is nothing to do yet.
-const settlePayment = async (payment, razorpayPayment) => {
+// (fetched from the API, or in a verified webhook). result is 'paid',
+// 'failed', 'mismatch', or Razorpay's status when there is nothing to do yet.
+// newlyPaid says whether this call is the one that recorded the payment as
+// paid (false when an earlier call already had): Razorpay sends several
+// events for one payment, and the webhook's log tells them apart.
+const settlePaymentDetailed = async (payment, razorpayPayment) => {
     if (razorpayPayment.order_id !== payment.razorpay_order_id) {
         throw new Error(
             `Razorpay payment ${razorpayPayment.id} is not for order ${payment.razorpay_order_id}`,
@@ -231,7 +234,7 @@ const settlePayment = async (payment, razorpayPayment) => {
             `Razorpay payment ${razorpayPayment.id} is ${razorpayPayment.amount} ${razorpayPayment.currency}, ` +
                 `but order ${payment.razorpay_order_id} is ${payment.amount} ${payment.currency}. Not applied.`,
         );
-        return 'mismatch';
+        return { result: 'mismatch', newlyPaid: false };
     }
 
     let current = razorpayPayment;
@@ -239,15 +242,19 @@ const settlePayment = async (payment, razorpayPayment) => {
         current = await capture(payment, current);
     }
     if (current.status === 'captured') {
-        await applyCapturedPayment(payment, current);
-        return 'paid';
+        const applied = await applyCapturedPayment(payment, current);
+        return { result: 'paid', newlyPaid: applied };
     }
     if (current.status === 'failed') {
         await recordFailedAttempt(payment, current);
-        return 'failed';
+        return { result: 'failed', newlyPaid: false };
     }
-    return current.status;
+    return { result: current.status, newlyPaid: false };
 };
+
+// settlePaymentDetailed() without newlyPaid: just the result.
+const settlePayment = async (payment, razorpayPayment) =>
+    (await settlePaymentDetailed(payment, razorpayPayment)).result;
 
 // Asks Razorpay whether any attempt to pay this Payment's order went through,
 // and applies it. Returns settlePayment()'s result, or null if none did.
@@ -308,6 +315,7 @@ module.exports = {
     newPayment,
     checkoutOptions,
     settlePayment,
+    settlePaymentDetailed,
     reconcilePayment,
     expirePayment,
 };

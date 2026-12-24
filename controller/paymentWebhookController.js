@@ -11,9 +11,10 @@ const env = require('../config/env');
 const razorpay = require('../services/razorpay');
 const Payment = require('../model/Payment');
 const WebhookEvent = require('../model/WebhookEvent');
-const { settlePayment } = require('../Helper/paymentHelpers');
+const { settlePaymentDetailed } = require('../Helper/paymentHelpers');
+const { logPayment, logSettlement } = require('../utils/paymentLog');
 
-// All of them carry the payment (payload.payment.entity); settlePayment()
+// All of them carry the payment (payload.payment.entity); settlePaymentDetailed()
 // acts on its status: authorized (captured here if the account doesn't
 // capture automatically), captured, or failed.
 const HANDLED_EVENTS = new Set([
@@ -40,14 +41,39 @@ const handleEvent = async (event) => {
     });
     if (!payment) return { ...ids, result: 'not_ours' };
 
-    return { ...ids, result: await settlePayment(payment, entity) };
+    const { result, newlyPaid } = await settlePaymentDetailed(payment, entity);
+    return { ...ids, result, payment, newlyPaid };
+};
+
+// One line in the server log for each event (utils/paymentLog.js).
+const logOutcome = async (event, { result, payment, newlyPaid }) => {
+    const entity = event.payload?.payment?.entity ?? {};
+    const via = `webhook ${event.event}`;
+
+    if (result === 'ignored') {
+        return logPayment('skipped', {
+            via,
+            note: 'not an event this server acts on',
+        });
+    }
+    if (result === 'not_ours') {
+        return logPayment('skipped', {
+            amount: entity.amount,
+            currency: entity.currency,
+            paymentId: entity.id,
+            via,
+            note: `not from this store (${entity.order_id})`,
+        });
+    }
+    return logSettlement({ via, payment, entity, result, newlyPaid });
 };
 
 const razorpayWebhook = async (req, res) => {
     if (!env.razorpay.webhookSecret || !razorpay.isConfigured()) {
-        console.error(
-            'Razorpay webhook received, but RAZORPAY_WEBHOOK_SECRET or the API keys are not set',
-        );
+        logPayment('error', {
+            via: 'webhook',
+            note: 'RAZORPAY_WEBHOOK_SECRET or the API keys are not set; Razorpay will retry',
+        });
         // Not 2xx: Razorpay keeps the event and retries once it's set.
         return res.status(503).json({ received: false });
     }
@@ -60,7 +86,10 @@ const razorpayWebhook = async (req, res) => {
         !Buffer.isBuffer(rawBody) ||
         !razorpay.isValidWebhookSignature(rawBody, signature)
     ) {
-        console.warn('Razorpay webhook with a missing or invalid signature');
+        logPayment('rejected', {
+            via: 'webhook',
+            note: 'missing or invalid signature (does RAZORPAY_WEBHOOK_SECRET match the Dashboard?)',
+        });
         return res.status(400).json({ received: false });
     }
 
@@ -68,11 +97,17 @@ const razorpayWebhook = async (req, res) => {
     try {
         event = JSON.parse(rawBody.toString('utf8'));
     } catch {
+        logPayment('rejected', { via: 'webhook', note: 'body is not JSON' });
         return res.status(400).json({ received: false });
     }
 
     const eventId = req.get('x-razorpay-event-id');
     if (eventId && (await WebhookEvent.exists({ event_id: eventId }))) {
+        logPayment('repeat', {
+            paymentId: event.payload?.payment?.entity?.id,
+            via: `webhook ${event.event}`,
+            note: 'event already received',
+        });
         return res.status(200).json({ received: true, duplicate: true });
     }
 
@@ -80,16 +115,28 @@ const razorpayWebhook = async (req, res) => {
     try {
         outcome = await handleEvent(event);
     } catch (err) {
-        console.error(`Razorpay webhook ${event.event} failed:`, err);
+        logPayment('error', {
+            paymentId: event.payload?.payment?.entity?.id,
+            via: `webhook ${event.event}`,
+            note: `${err.message}; Razorpay will retry`,
+        });
+        console.error(err);
         // Razorpay retries it; handling is idempotent.
         return res.status(500).json({ received: false });
     }
+
+    // Logging must never fail the webhook.
+    await logOutcome(event, outcome).catch((err) =>
+        console.error('Could not log Razorpay webhook:', err.message),
+    );
 
     if (eventId) {
         await WebhookEvent.create({
             event_id: eventId,
             event: event.event,
-            ...outcome,
+            razorpay_order_id: outcome.razorpay_order_id,
+            razorpay_payment_id: outcome.razorpay_payment_id,
+            result: outcome.result,
         }).catch((err) => {
             // The same event handled twice at once: fine.
             if (err.code !== 11000) {

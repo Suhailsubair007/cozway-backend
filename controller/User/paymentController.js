@@ -14,9 +14,10 @@ const {
     paymentDeadline,
     newPayment,
     checkoutOptions,
-    settlePayment,
+    settlePaymentDetailed,
 } = require('../../Helper/paymentHelpers');
 const { HttpError } = require('../../utils/transaction');
+const { logPayment, logSettlement } = require('../../utils/paymentLog');
 
 // Rupees per top-up; the wallet page says the same.
 const WALLET_TOPUP_MIN = 1;
@@ -227,15 +228,24 @@ const verifyPayment = async (req, res) => {
 
         let outcome;
         try {
-            outcome = await settlePayment(
+            const entity = await razorpay.fetchPayment(paymentId);
+            const settled = await settlePaymentDetailed(payment, entity);
+            outcome = settled.result;
+            // Logging must never fail the payment.
+            await logSettlement({
+                via: 'checkout',
                 payment,
-                await razorpay.fetchPayment(paymentId),
+                entity,
+                ...settled,
+            }).catch((err) =>
+                console.error('Could not log Razorpay payment:', err.message),
             );
         } catch (err) {
-            console.error(
-                `Couldn't settle Razorpay payment ${paymentId}:`,
-                err.message,
-            );
+            logPayment('error', {
+                paymentId,
+                via: 'checkout',
+                note: `${err.message}; the webhook or the expiry check will finish it`,
+            });
             outcome = 'pending';
         }
         const status = ['paid', 'failed'].includes(outcome)
